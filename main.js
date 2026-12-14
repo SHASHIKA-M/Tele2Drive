@@ -332,7 +332,7 @@ function setAutoStart(on) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, [
     '[Desktop Entry]', 'Type=Application', 'Name=Tele2Drive',
-    'Comment=Telegram as a drive', `Exec="${exe}" ${args}`, `Icon=${iconPath}`,
+    'Comment=Telegram as a drive', `Exec="${exe}" ${args}`, `Icon=${app.isPackaged ? 'tele2drive' : iconPath}`,
     'Terminal=false', 'X-GNOME-Autostart-enabled=true', '',
   ].join('\n'));
 }

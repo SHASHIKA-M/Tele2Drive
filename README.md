@@ -53,6 +53,22 @@ from [my.telegram.org](https://my.telegram.org) (*API development tools*) — se
 Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows "Windows protected
 your PC", click **More info › Run anyway** (the program has no paid code-signing certificate).
 
+### Linux (Debian/Ubuntu, beta)
+
+Download `tele2drive_<version>_amd64.deb` from the releases page, then:
+
+```bash
+sudo apt install ./tele2drive_*_amd64.deb
+```
+
+`apt` pulls the dependencies (`rclone` and `fuse3` for the FUSE mount, plus the usual
+Electron libraries). Launch **Tele2Drive** from your app menu or run `tele2drive`.
+On first run you paste your own `api_id`/`api_hash` from
+[my.telegram.org](https://my.telegram.org) — the Linux build ships without an embedded
+app key, same as the public Windows build. After signing in, the drive mounts as a
+folder (default `~/Tele2Drive`) instead of a drive letter. Same beta warning applies:
+only use it with files you have a copy of somewhere else.
+
 ## Features
 
 - **Easy sign-in:** QR code (default) or phone number, with two-step verification support.
