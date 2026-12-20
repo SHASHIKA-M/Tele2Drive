@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.4 beta
+
+- Replaced the app and Windows executable icon with the new premium Tele2Drive drive/upload mark.
+
 ## 0.13.3 beta
 
 - Updated the app footer and README maintainer branding to SHASHIKA-M · Based on KINETIX-LAB.
