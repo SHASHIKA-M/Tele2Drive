@@ -111,7 +111,20 @@
     </div>
 
     <div class="cartao">
+      <h2>Storage overview</h2>
+      <div class="overview-grid"><div><b>Largest files</b><div id="largestFiles" class="overview-list"></div></div><div><b>Recently added or changed</b><div id="recentFiles" class="overview-list"></div></div></div>
+    </div>
+
+    <div class="cartao">
+      <h2>Search &amp; favorites</h2>
+      <div class="linha"><input class="largo" id="driveSearch" placeholder="Search files..."><label class="chave"><input id="favoritesOnly" type="checkbox"> Favorites only</label></div>
+      <div id="driveResults" class="file-results"><p class="vazio">Search your drive index or mark files as favorites.</p></div>
+    </div>
+
+    <div class="cartao">
       <h2>Transfers</h2>
+      <p class="dica">Temporary Telegram upload errors are retried automatically. Pause/resume all uploads or cancel an individual one here.</p>
+      <div class="acoes"><button class="sec" id="btPauseUploads">Pause uploads</button><button class="sec oculto" id="btResumeUploads">Resume uploads</button></div>
       <div id="atividade" class="atividade"><p class="vazio">No transfers right now.</p></div>
     </div>
     <div class="aviso oculto" id="avisoWinfsp">
@@ -154,6 +167,20 @@
     <div class="cartao">
       <h2>Chats to sync</h2>
       <p class="dica">Pick where to bring files from (they go into the Telegram folder). Your private channels don't show up here because they already became folders.</p>
+      <details class="sync-filters"><summary>Import filters</summary>
+        <div class="filter-categories">
+          <label class="chave"><input type="checkbox" data-filter-category="Photos"> Photos</label>
+          <label class="chave"><input type="checkbox" data-filter-category="Videos"> Videos</label>
+          <label class="chave"><input type="checkbox" data-filter-category="Music"> Music</label>
+          <label class="chave"><input type="checkbox" data-filter-category="Documents"> Documents</label>
+          <label class="chave"><input type="checkbox" data-filter-category="Programs"> Programs</label>
+          <label class="chave"><input type="checkbox" data-filter-category="Archives"> Archives</label>
+          <label class="chave"><input type="checkbox" data-filter-category="Other"> Other</label>
+        </div>
+        <label>Skip files larger than<select id="syncMaxSize"><option value="0">No size limit</option><option value="100">100 MB</option><option value="500">500 MB</option><option value="2000">2 GB</option></select></label>
+        <p class="dica">Filters apply to newly scanned messages. Previously skipped messages are not automatically re-scanned if you later change the filters.</p>
+        <div class="acoes"><button class="sec" id="btSaveFilters">Save filters</button></div>
+      </details>
       <div class="linha">
         <input id="filtroConv" placeholder="Search chats..." spellcheck="false">
         <button class="sec" id="btMarcarMeus">Only mine</button>
@@ -174,10 +201,23 @@
     <div class="cartao">
       <label class="chave"><input type="checkbox" id="optAutoMount"> Mount the drive automatically on startup</label>
       <label class="chave"><input type="checkbox" id="optAutoStart"> Start with Windows (minimized to the tray)</label>
+      <h2>Appearance &amp; notifications</h2>
+      <div class="linha">
+        <label>Theme<select id="optTheme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+        <label>Language<select id="optLanguage"><option value="en">English</option><option value="si">Sinhala</option></select></label>
+      </div>
+      <label class="chave"><input type="checkbox" id="optNotifications"> Notify when uploads finish or fail</label>
       <h2>How copies go to Telegram</h2>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Direct upload (recommended)</b><br><small>The file goes straight to Telegram while you copy. Nothing is stored on drive C:. The Windows copy window moves at the real upload pace, so it can take longer.</small></span></label>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache</b><br><small>The copy finishes fast and the upload continues in the background. It also lets you edit files right on the drive (Word, Excel). It uses space in the cache folder.</small></span></label>
       <label id="lblCache" class="oculto">Maximum upload cache size (GB)<input id="optCache" type="number" min="1" max="500"></label>
+      <h2>Upload speed limit</h2>
+      <p class="dica">Limits the combined upload speed for all files. Uploads are unlimited by default.</p>
+      <label>Maximum upload speed<select id="optUploadLimit">
+        <option value="0">No limit</option><option value="128">128 KB/s</option><option value="256">256 KB/s</option>
+        <option value="512">512 KB/s</option><option value="1024">1 MB/s</option><option value="2048">2 MB/s</option>
+        <option value="5120">5 MB/s</option><option value="10240">10 MB/s</option>
+      </select></label>
       <h2>Read cache (icons and thumbnails)</h2>
       <p class="dica">Stores only the beginning of each file (what Windows uses for thumbnails and file information), so folders open fast. Choose how much space it may use.</p>
       <label>Maximum size<select id="optPrevias">
@@ -185,6 +225,9 @@
         <option value="2048">2 GB</option><option value="5120">5 GB</option><option value="10240">10 GB</option>
       </select></label>
       <p class="dica" id="infoPrevias"></p>
+      <label>Automatically remove cached previews older than<select id="optCacheAge">
+        <option value="0">Never (use the size limit only)</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option>
+      </select></label>
       <h2>Cache folder</h2>
       <p class="dica">To avoid filling drive C:, put the cache on another drive (e.g. D:).</p>
       <p class="dica caminho" id="infoPastaCache"></p>
@@ -194,6 +237,13 @@
       <p class="dica">Prepares little by little, without getting in the way, the icons of programs and the thumbnails of photos, videos, PDFs, books and documents. Windows keeps all of it, so folders open with the icons ready — even after a restart. The folder you open goes first.</p>
       <p class="dica" id="infoMiniaturas"></p>
       <div class="acoes"><button class="prim" id="btSalvarOpc">Save</button><button class="sec" id="btLimparPrevias">Clear read cache</button></div>
+    </div>
+    <div class="cartao">
+      <h2>Recycle Bin</h2>
+      <p class="dica">Deleted files stay recoverable for the selected period. Restoring keeps the Telegram messages; emptying permanently deletes files no longer used elsewhere.</p>
+      <label>Keep deleted files for<select id="optRecycleDays"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>
+      <div id="recycleList" class="file-results"><p class="vazio">Recycle Bin is empty.</p></div>
+      <div class="acoes"><button class="perigo" id="btEmptyTrash">Empty Recycle Bin</button></div>
     </div>
     <div class="cartao">
       <h2>File encryption (optional)</h2>
@@ -263,7 +313,7 @@
 
 <footer class="rodape">
   <span>Modified by <b>dimzfrantic</b> · Based on Xerife TeleDisco</span>
-  <span id="versaoApp">v0.11.1</span>
+  <span id="versaoApp">v0.12.0</span>
 </footer>
 <script type="module" src="app.js"></script>
 </body>

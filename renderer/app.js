@@ -2,6 +2,64 @@
 const $ = (id) => document.getElementById(id);
 const api = window.api;
 let estado = null;
+const translatedOriginals = new WeakMap();
+const siText = {
+  'Drive': 'ඩ්‍රයිව්', 'Sync': 'සමමුහුර්තකරණය', 'Options': 'සැකසුම්', 'Log': 'ලොග්',
+  'Search & favorites': 'සෙවීම සහ ප්‍රියතම', 'Search files...': 'ගොනු සොයන්න...',
+  'Favorites only': 'ප්‍රියතම පමණක්', 'Transfers': 'මාරු කිරීම්',
+  'Pause uploads': 'උඩුගත කිරීම් නවත්වන්න', 'Resume uploads': 'උඩුගත කිරීම් නැවත අරඹන්න',
+  'Upload speed limit': 'උඩුගත කිරීමේ වේග සීමාව', 'Maximum upload speed': 'උපරිම උඩුගත කිරීමේ වේගය',
+  'No limit': 'සීමාවක් නැත', 'Recycle Bin': 'ප්‍රතිචක්‍රීකරණ බඳුන',
+  'Keep deleted files for': 'මකා දැමූ ගොනු තබාගන්න', 'Empty Recycle Bin': 'ප්‍රතිචක්‍රීකරණ බඳුන හිස් කරන්න',
+  'Restore': 'ප්‍රතිසාධනය කරන්න', 'Delete': 'මකන්න', 'Open': 'විවෘත කරන්න', 'Cancel': 'අවලංගු කරන්න',
+  'Appearance & notifications': 'පෙනුම සහ දැනුම්දීම්', 'Theme': 'තේමාව', 'Dark': 'අඳුරු', 'Light': 'ආලෝකමත්',
+  'Language': 'භාෂාව', 'English': 'ඉංග්‍රීසි', 'Sinhala': 'සිංහල',
+  'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
+  'Automatically remove cached previews older than': 'පැරණි පෙරදසුන් හැඹිලි ස්වයංක්‍රීයව ඉවත් කරන්න',
+  'Never (use the size limit only)': 'කිසිදා නැත (ප්‍රමාණ සීමාව පමණක්)',
+  'Import filters': 'ආයාත පෙරහන්', 'Photos': 'ඡායාරූප', 'Videos': 'වීඩියෝ', 'Music': 'සංගීතය',
+  'Documents': 'ලේඛන', 'Programs': 'වැඩසටහන්', 'Archives': 'සම්පීඩිත ගොනු', 'Other': 'වෙනත්',
+  'No files found.': 'ගොනු හමු නොවීය.', 'No transfers right now.': 'දැනට මාරු කිරීම් නැත.',
+  'Recycle Bin is empty.': 'ප්‍රතිචක්‍රීකරණ බඳුන හිස්ය.', 'Search your drive index or mark files as favorites.': 'ඩ්‍රයිව් එකේ සොයන්න හෝ ගොනු ප්‍රියතම ලෙස සලකුණු කරන්න.',
+  'Storage overview': 'ගබඩා සාරාංශය', 'Largest files': 'විශාලතම ගොනු', 'Recently added or changed': 'අලුතින් එක් කළ හෝ වෙනස් කළ ගොනු',
+  'files': 'ගොනු', 'folders': 'ෆෝල්ඩර', 'on Telegram': 'Telegram හි', 'mode': 'මාදිලිය',
+  'Direct upload (recommended)': 'කෙළින්ම උඩුගත කිරීම (නිර්දේශිත)', 'With disk cache': 'ඩිස්ක් හැඹිලිය සමඟ',
+  'How copies go to Telegram': 'ගොනු Telegram වෙත පිටපත් වන ආකාරය', 'Read cache (icons and thumbnails)': 'කියවීමේ හැඹිලිය (අයිකන සහ පෙරදසුන්)',
+  'Icons and thumbnails': 'අයිකන සහ පෙරදසුන්', 'File encryption (optional)': 'ගොනු සංකේතනය (විකල්ප)',
+  'Account and data': 'ගිණුම සහ දත්ත', 'Telegram app key': 'Telegram යෙදුම් යතුර',
+  'Start with Windows (minimized to the tray)': 'Windows සමඟ ආරම්භ කරන්න (tray වෙත කුඩා කර)',
+  'Mount the drive automatically on startup': 'ආරම්භයේදී ඩ්‍රයිව් ස්වයංක්‍රීයව සම්බන්ධ කරන්න',
+  'Save': 'සුරකින්න', 'Save filters': 'පෙරහන් සුරකින්න', 'Save selection': 'තේරීම සුරකින්න',
+  'Sync now': 'දැන් සමමුහුර්ත කරන්න', 'Schedule': 'කාලසටහන', 'Chats to sync': 'සමමුහුර්ත කළ යුතු සංවාද',
+  'Other computers': 'වෙනත් පරිගණක', 'How it looks in the drive': 'ඩ්‍රයිව් එකේ පෙනෙන ආකාරය',
+  'When': 'කවදාද', 'Interval': 'කාල පරතරය', 'Every day at a time': 'සෑම දිනකම නියමිත වේලාවක',
+  'At an interval': 'කාල පරතරයකින්', 'Skip files larger than': 'මෙයට වඩා විශාල ගොනු මඟහරින්න',
+  'No size limit': 'ප්‍රමාණ සීමාවක් නැත', 'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
+  'No files yet.': 'තවම ගොනු නැත.', 'Uploading': 'උඩුගත වෙමින්', 'Downloading': 'බාගත වෙමින්', 'Paused': 'විරාම කර ඇත',
+  'Disconnected': 'විසන්ධි වී ඇත', 'Ready to mount': 'සම්බන්ධ කිරීමට සූදානම්', 'Open in Explorer': 'Explorer හි විවෘත කරන්න',
+  'Mount drive': 'ඩ්‍රයිව් සම්බන්ධ කරන්න', 'Unmount': 'විසන්ධි කරන්න', 'Letter': 'අකුර', 'Open': 'විවෘත කරන්න'
+
+};
+function setLanguage(locale) {
+  document.documentElement.lang = locale === 'si' ? 'si' : 'en';
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    if (!translatedOriginals.has(node)) translatedOriginals.set(node, node.nodeValue);
+    const original = translatedOriginals.get(node);
+    const trimmed = original.trim();
+    if (!trimmed) continue;
+    const translated = locale === 'si' ? siText[trimmed] : null;
+    if (translated) node.nodeValue = original.replace(trimmed, translated);
+    else node.nodeValue = original;
+  }
+  for (const el of document.querySelectorAll('[placeholder]')) {
+    if (!el.dataset.originalPlaceholder) el.dataset.originalPlaceholder = el.getAttribute('placeholder');
+    const raw = el.dataset.originalPlaceholder;
+    el.setAttribute('placeholder', locale === 'si' ? (siText[raw] || raw) : raw);
+  }
+}
+
 let telaAtual = 'unidade';
 let aba = 'qr';
 let qrPedido = false;
@@ -35,8 +93,58 @@ function mostrar(id) {
   for (const s of document.querySelectorAll('.tela')) s.classList.toggle('oculto', s.id !== id);
 }
 
+let libraryTimer = null;
+async function searchLibrary() {
+  const r = await chamar(null, 'searchFiles', { query: $('driveSearch').value, favoritesOnly: $('favoritesOnly').checked });
+  if (!r) return;
+  const el = $('driveResults');
+  el.innerHTML = '';
+  if (!r.length) { el.innerHTML = '<p class="vazio">No files found.</p>'; return; }
+  for (const f of r) {
+    const row = document.createElement('div'); row.className = 'file-result';
+    const name = document.createElement('span'); name.className = 'file-path'; name.textContent = f.path;
+    const size = document.createElement('small'); size.textContent = fmt(f.size);
+    const fav = document.createElement('button'); fav.className = 'sec'; fav.textContent = f.favorite ? '★' : '☆'; fav.title = f.favorite ? 'Remove favorite' : 'Add favorite';
+    fav.onclick = async () => { if (await chamar(fav, 'setFavorite', f.path, !f.favorite)) searchLibrary(); };
+    const open = document.createElement('button'); open.className = 'sec'; open.textContent = 'Open';
+    open.onclick = async () => { const x = await chamar(open, 'openDriveFile', f.path); if (x && typeof x === 'string') toast(x, true); };
+    row.append(name, size, fav, open); el.appendChild(row);
+  }
+}
+function renderTrash(items = []) {
+  const el = $('recycleList'); if (!el) return;
+  const sig = JSON.stringify(items);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig; el.innerHTML = '';
+  if (!items.length) { el.innerHTML = '<p class="vazio">Recycle Bin is empty.</p>'; return; }
+  for (const item of items) {
+    const row = document.createElement('div'); row.className = 'file-result';
+    const label = document.createElement('span'); label.className = 'file-path'; label.textContent = item.path;
+    const meta = document.createElement('small'); meta.textContent = `${item.files} file(s) · deleted ${new Date(item.deletedAt).toLocaleDateString()}`;
+    const restore = document.createElement('button'); restore.className = 'sec'; restore.textContent = 'Restore';
+    restore.onclick = async () => { if (await chamar(restore, 'restoreTrash', item.id)) { toast('Restored from Recycle Bin.'); el.dataset.sig = ''; } };
+    const del = document.createElement('button'); del.className = 'perigo'; del.textContent = 'Delete';
+    del.onclick = async () => { if (confirm(`Permanently delete ${item.path}?`)) { if (await chamar(del, 'emptyTrash', item.id)) { toast('Permanently deleted.'); el.dataset.sig = ''; } } };
+    row.append(label, meta, restore, del); el.appendChild(row);
+  }
+}
+
+function renderOverview(id, items) {
+  const el = $(id); el.innerHTML = '';
+  if (!items || !items.length) { el.textContent = 'No files yet.'; return; }
+  for (const f of items) {
+    const row = document.createElement('div'); row.className = 'overview-row';
+    const p = document.createElement('span'); p.textContent = f.path;
+    const size = document.createElement('span'); size.textContent = fmt(f.size);
+    row.append(p, size); el.appendChild(row);
+  }
+}
+
 function render(s) {
   estado = s;
+  document.body.classList.toggle('light', s.theme === 'light');
+  setLanguage(s.language || 'en');
+  renderTrash(s.recycleBin || []);
   const logado = s.status === 'conectado' || s.status === 'montado';
   if (s.versao) $('versaoApp').textContent = 'v' + s.versao;
   // The header carries navigation only after sign-in. Before that the window has a single job —
@@ -102,6 +210,8 @@ function render(s) {
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Full' : 'Native') : '—';
+  renderOverview('largestFiles', s.largestFiles);
+  renderOverview('recentFiles', s.recentFiles);
   $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
@@ -113,6 +223,8 @@ function render(s) {
   renderChave(s.apiKey);
 
   const at = $('atividade');
+  $('btPauseUploads').classList.toggle('oculto', !s.activity.some((a) => a.type === 'enviando') || s.uploadsPaused);
+  $('btResumeUploads').classList.toggle('oculto', !s.uploadsPaused);
   if (!s.activity.length) at.innerHTML = '<p class="vazio">No transfers right now.</p>';
   else {
     at.innerHTML = '';
@@ -120,10 +232,16 @@ function render(s) {
       const pct = a.total ? Math.min(100, (a.done / a.total) * 100) : 0;
       const el = document.createElement('div');
       el.className = 'item';
-      el.innerHTML = `<span class="tipo"></span><span class="nome"></span><span></span><div class="barra"><i style="width:${pct.toFixed(1)}%"></i></div>`;
-      el.children[0].textContent = a.type;
+      el.innerHTML = '<span class="tipo"></span><span class="nome"></span><span></span>';
+      el.children[0].textContent = a.type === 'enviando' ? (s.uploadsPaused ? 'Paused' : 'Uploading') : 'Downloading';
       el.children[1].textContent = a.name;
       el.children[2].textContent = a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done);
+      if (a.type === 'enviando') {
+        const cancel = document.createElement('button'); cancel.className = 'sec cancel-transfer'; cancel.textContent = 'Cancel';
+        cancel.onclick = async (e) => { if (await chamar(e.currentTarget, 'cancelUpload', a.id)) toast('Upload cancelled.'); };
+        el.appendChild(cancel);
+      }
+      el.appendChild(Object.assign(document.createElement('div'), { className: 'barra', innerHTML: `<i style="width:${pct.toFixed(1)}%"></i>` }));
       at.appendChild(el);
     }
   }
@@ -131,6 +249,7 @@ function render(s) {
   const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
   log.textContent = s.log.join('\n');
   if (fim) log.scrollTop = log.scrollHeight;
+  setLanguage(s.language || 'en');
 }
 
 // ---------- events ----------
@@ -187,6 +306,11 @@ $('btAbrir').onclick = () => api.abrirUnidade();
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };
 $('btWinfsp').onclick = async () => { toast('Installing WinFsp... confirm the Windows prompt.'); if (await chamar($('btWinfsp'), 'instalarWinfsp')) toast('WinFsp installed! The drive now accepts files of any size.'); };
 $('btDesmontar').onclick = () => chamar($('btDesmontar'), 'desmontar');
+$('driveSearch').addEventListener('input', () => { clearTimeout(libraryTimer); libraryTimer = setTimeout(searchLibrary, 250); });
+$('favoritesOnly').addEventListener('change', searchLibrary);
+$('btEmptyTrash').onclick = async () => { if (confirm('Permanently delete everything in the Recycle Bin?')) { if (await chamar($('btEmptyTrash'), 'emptyTrash')) { toast('Recycle Bin emptied.'); $('recycleList').dataset.sig = ''; } } };
+$('btPauseUploads').onclick = async () => { if (await chamar($('btPauseUploads'), 'pauseUploads')) toast('Uploads paused.'); };
+$('btResumeUploads').onclick = async () => { if (await chamar($('btResumeUploads'), 'resumeUploads')) toast('Uploads resumed.'); };
 $('letra').addEventListener('focus', () => api.letras());
 
 let pastaCacheEscolhida; // undefined = unchanged; '' = default
@@ -198,7 +322,19 @@ async function carregarOpcoes() {
   if (!o) return;
   $('optAutoMount').checked = o.autoMount;
   $('optAutoStart').checked = o.autoStart;
+  $('optTheme').value = o.theme || 'dark';
+  $('optLanguage').value = o.language || 'en';
+  document.body.classList.toggle('light', o.theme === 'light');
+  setLanguage(o.language || 'en');
+  $('optNotifications').checked = o.transferNotifications !== false;
+  $('optRecycleDays').value = String(o.recycleBinDays || 30);
+  $('optCacheAge').value = String(o.cacheMaxAgeDays || 0);
   $('optCache').value = o.cacheSizeGB;
+  const uploadLimit = $('optUploadLimit');
+  if (![...uploadLimit.options].some((x) => Number(x.value) === o.uploadLimitKBps)) {
+    uploadLimit.add(new Option(`${o.uploadLimitKBps} KB/s`, String(o.uploadLimitKBps)));
+  }
+  uploadLimit.value = String(o.uploadLimitKBps);
   $('optMiniaturas').checked = o.miniaturas;
   document.querySelectorAll('input[name=modoEnvio]').forEach((r) => { r.checked = r.value === o.modoEnvio; });
   const sel = $('optPrevias');
@@ -214,7 +350,7 @@ $('btPastaCache').onclick = async () => {
 };
 $('btPastaPadrao').onclick = () => { pastaCacheEscolhida = ''; $('infoPastaCache').textContent = 'Default folder (click Save)'; };
 $('btSalvarOpc').onclick = async () => {
-  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), cachePreviasMB: Number($('optPrevias').value) };
+  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, theme: $('optTheme').value, language: $('optLanguage').value, transferNotifications: $('optNotifications').checked, recycleBinDays: Number($('optRecycleDays').value), cacheMaxAgeDays: Number($('optCacheAge').value), cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), uploadLimitKBps: Number($('optUploadLimit').value), cachePreviasMB: Number($('optPrevias').value) };
   if (pastaCacheEscolhida !== undefined) o.pastaCache = pastaCacheEscolhida;
   const r = await chamar($('btSalvarOpc'), 'salvarOpcoes', o);
   if (!r) return;
@@ -320,6 +456,8 @@ $('btSair').onclick = async () => {
 
 // ---------- sync ----------
 let conversas = null;
+let syncFilterDirty = false;
+const readSyncFilter = () => ({ categories: [...document.querySelectorAll('[data-filter-category]:checked')].map((x) => x.dataset.filterCategory), maxSizeMB: Number($('syncMaxSize').value) || 0 });
 const quando = (t) => (t ? new Date(t).toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' }) : '');
 function renderSync(sy) {
   if (!sy) return;
@@ -331,6 +469,11 @@ function renderSync(sy) {
   else st.textContent = sy.marcadas ? `${sy.marcadas} chat(s) selected. Click Sync now.` : 'Not synced yet. Select the chats below and click Sync now.';
   $('syncBarra').classList.toggle('oculto', !sy.rodando);
   $('btSincronizar').disabled = !!sy.rodando;
+  if (!syncFilterDirty) {
+    const f = sy.filter || { categories: ['Photos', 'Videos', 'Music', 'Documents', 'Programs', 'Archives', 'Other'], maxSizeMB: 0 };
+    document.querySelectorAll('[data-filter-category]').forEach((x) => { x.checked = f.categories.includes(x.dataset.filterCategory); });
+    $('syncMaxSize').value = String(f.maxSizeMB || 0);
+  }
   if (document.activeElement !== $('optSyncAuto')) $('optSyncAuto').checked = sy.auto;
   if (!agendaMexida) {
     $('syncModo').value = sy.modo;
@@ -402,9 +545,15 @@ async function carregarConversas() {
 }
 const escolha = () => (conversas || []).map(({ key, title, kind, ref, on }) => ({ key, title, kind, ref, on }));
 $('filtroConv').addEventListener('input', () => conversas && desenharConversas());
+document.querySelectorAll('[data-filter-category]').forEach((x) => x.addEventListener('change', () => { syncFilterDirty = true; }));
+$('syncMaxSize').addEventListener('change', () => { syncFilterDirty = true; });
+$('btSaveFilters').onclick = async () => {
+  const r = await chamar($('btSaveFilters'), 'salvarSync', { conversas: [], filter: readSyncFilter() });
+  if (r) { syncFilterDirty = false; toast('Import filters saved.'); }
+};
 $('btMarcarMeus').onclick = () => { if (!conversas) return; conversas.forEach((c) => { c.on = c.kind === 'salvas' || c.criador; }); desenharConversas(); };
 $('btDesmarcar').onclick = () => { if (!conversas) return; conversas.forEach((c) => { c.on = false; }); desenharConversas(); };
-$('btSalvarConv').onclick = async () => { if (conversas && await chamar($('btSalvarConv'), 'salvarSync', { conversas: escolha() })) toast('Selection saved.'); };
+$('btSalvarConv').onclick = async () => { if (conversas && await chamar($('btSalvarConv'), 'salvarSync', { conversas: escolha(), filter: readSyncFilter() })) { syncFilterDirty = false; toast('Selection and import filters saved.'); } };
 $('optSyncAuto').onchange = () => chamar(null, 'salvarSync', { conversas: [], auto: $('optSyncAuto').checked });
 let agendaMexida = false;
 function atualizaAgenda() {
@@ -417,7 +566,8 @@ $('btSalvarAgenda').onclick = async () => {
   if (r) { agendaMexida = false; toast($('syncModo').value === 'horario' ? `Schedule saved: every day at ${$('syncHorario').value}.` : 'Schedule saved.'); }
 };
 $('btSincronizar').onclick = async () => {
-  if (conversas && !(await chamar($('btSincronizar'), 'salvarSync', { conversas: escolha() }))) return;
+  if (conversas && !(await chamar($('btSincronizar'), 'salvarSync', { conversas: escolha(), filter: readSyncFilter() }))) return;
+  syncFilterDirty = false;
   if (conversas && !conversas.some((c) => c.on)) return toast('Select at least one chat.', true);
   if (await chamar($('btSincronizar'), 'sincronizar')) toast('Syncing... the files show up in the Telegram folder of the drive.');
 };

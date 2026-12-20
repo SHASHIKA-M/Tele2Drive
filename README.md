@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.11.1%20beta-2AABEE?style=for-the-badge" alt="Version 0.11.1 beta">
+  <img src="https://img.shields.io/badge/version-0.12.0%20beta-2AABEE?style=for-the-badge" alt="Version 0.12.0 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/UI-English-3DFF9A?style=for-the-badge" alt="English UI">
+  <img src="https://img.shields.io/badge/UI-English%20%7C%20Sinhala-3DFF9A?style=for-the-badge" alt="English and Sinhala UI options">
 </p>
 
 > [!IMPORTANT]
@@ -62,7 +62,8 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 - **Direct upload, no filling up C:** files copied to the drive go straight to Telegram with no
   temporary copy and no disk cache. It can be slower, but it uses no local space. If you prefer
   the fast copy (and direct editing of files), turn on **Options › Cache on disk** and pick the
-  cache size and folder, including on another disk.
+  cache size and folder, including on another disk. An optional combined upload speed limit lets
+  you leave bandwidth free for other apps.
 - **Optional encryption:** enable it in Options and every file is encrypted on your PC (AES-256)
   before it goes to Telegram. Only a scrambled file with a random name remains there — nobody can
   open it, not even Telegram itself. It only opens through Tele2Drive, with your account and your
@@ -78,7 +79,17 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 - **Several computers:** sign in with the same account on another PC and the drive looks the same;
   changes are merged instead of one PC overwriting the other.
 - **Fast icons and thumbnails:** a load cache (size of your choice, from off up to 10 GB) plus
-  background pre-loading of thumbnails for photos, videos, PDFs, documents and program icons.
+  background pre-loading of thumbnails for photos, videos, PDFs, documents and program icons. Cached
+  previews can also be removed automatically after a chosen age.
+- **Upload controls:** pause/resume uploads or cancel an active transfer. Temporary Telegram part
+  errors are retried automatically. An optional desktop notice reports upload success or failure.
+- **Search and favorites:** search the drive index, mark files as favorites and open a result from the app.
+- **Recycle Bin:** deleted drive entries can be restored for 7 days to 1 year (30 days by default);
+  permanently deleting an entry removes orphaned Telegram messages only when nothing else uses them;
+  linked private-folder channels are preserved.
+- **Sync filters:** import selected categories and skip files above a chosen size.
+- **Storage overview:** see file/folder totals, largest files and recent changes.
+- **Appearance:** choose dark or light theme and English or basic Sinhala UI text.
 - **System tray:** closing the window does not unmount anything; the app keeps running quietly.
 - **Update notice:** once a day the app asks GitHub whether a newer release exists and shows a
   banner with a link to it. Nothing is downloaded or installed automatically.

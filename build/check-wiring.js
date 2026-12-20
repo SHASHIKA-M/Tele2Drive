@@ -30,6 +30,9 @@ const checks = {
   'ipc verificarAtualizacao': /ipcMain\.handle\('verificarAtualizacao'/.test(main),
   'preload exposes update fns': ['verificarAtualizacao:', 'ignorarAtualizacao:', 'abrirAtualizacao:']
     .every((k) => preload.includes(k)),
+  'library/transfer IPC wired': ['pauseUploads', 'resumeUploads', 'cancelUpload', 'searchFiles', 'setFavorite', 'openDriveFile', 'restoreTrash', 'emptyTrash']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
+  'sync filters wired': /filter:\s*this\.config\.syncFilter/.test(engine) && /data-filter-category/.test(html),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

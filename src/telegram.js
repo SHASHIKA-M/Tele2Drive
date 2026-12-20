@@ -10,6 +10,7 @@ const { CustomFile } = require('telegram/client/uploads');
 const { computeCheck } = require('telegram/Password');
 const { Previas } = require('./previas');
 const { aplicarCTR, novoCifrador } = require('./cifra');
+const { UploadRateLimiter } = require('./upload-rate-limit');
 const crypto = require('crypto');
 
 const CHANNEL_TITLE = 'Tele2Drive';
@@ -42,7 +43,7 @@ function regiaoIconesPE(buf) {
 }
 
 class TelegramStorage {
-  constructor({ apiId, apiHash, session, log, cacheDir }) {
+  constructor({ apiId, apiHash, session, log, cacheDir, uploadLimitKBps = 0, cacheMaxAgeDays = 0 }) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
@@ -50,19 +51,20 @@ class TelegramStorage {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: 'Tele2Drive',
-      appVersion: '0.11.1',
+      appVersion: '0.12.0',
       systemVersion: 'Windows',
     });
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
     this._msgCache = new Map(); // msgId -> {msg, at}
     this._login = null;
-    this.previas = cacheDir ? new Previas(cacheDir) : null;
+    this.previas = cacheDir ? new Previas(cacheDir, undefined, cacheMaxAgeDays) : null;
     this._filaPrev = [];
     this._naFila = new Set();
     this._trabalhando = 0;
     this._regioes = new Map(); // chave -> Set(offsets) de ícones de .exe
     this.chave = null; // chave-mestra da criptografia (Opções), quando ligada/desbloqueada
+    this.uploadLimiter = new UploadRateLimiter(Number(uploadLimitKBps) * 1024);
   }
 
   sessionString() { return this.client.session.save(); }
@@ -235,6 +237,7 @@ class TelegramStorage {
           if (cancelado) throw new Error('Upload cancelled');
           let sender;
           try {
+            await tg.uploadLimiter.wait(bytes.length);
             sender = await tg.client.getSender(tg.client.session.dcId);
             await sender.send(grande
               ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes })
@@ -652,7 +655,7 @@ class TelegramStorage {
     return { msgId: best.id, data };
   }
 
-  async disconnect() { try { await this.client.disconnect(); } catch {} }
+  async disconnect() { try { await this.client.disconnect(); } catch {} if (this.previas) this.previas.close(); }
 }
 
 function maiorFoto(ph) {
@@ -710,7 +713,7 @@ async function validarChave(apiId, apiHash) {
   if (!Number.isInteger(id) || id <= 0) throw new Error('api_id must be a number.');
   if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
   const c = new TelegramClient(new StringSession(''), id, hash, {
-    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.11.1', systemVersion: 'Windows',
+    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.12.0', systemVersion: 'Windows',
   });
   c.setLogLevel('error');
   try {

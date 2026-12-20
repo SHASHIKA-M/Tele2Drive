@@ -252,6 +252,8 @@ class IndexStore {
   usedTags() {
     const s = new Set();
     for (const n of this.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
+    // Recycle-bin entries still own their Telegram messages until restored or permanently deleted.
+    for (const item of this.meta.recycleBin || []) for (const n of item.nodes || []) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
     return s;
   }
 

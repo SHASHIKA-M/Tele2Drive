@@ -3,7 +3,8 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { IndexStore } = require('./index-store');
+const { IndexStore, keyOf, norm } = require('./index-store');
+const recycleBin = require('./recycle-bin');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
@@ -32,7 +33,7 @@ class Engine {
    * @param {(cfg:object)=>void} o.saveConfig  persiste config (segredos já cifrados pelo main)
    * @param {object} o.config   config atual {apiId, apiHash, session, channel, letter, cacheSizeGB, lastBackupMsgId}
    */
-  constructor({ dataDir, rclonePath, config, saveConfig, log, onState }) {
+  constructor({ dataDir, rclonePath, config, saveConfig, log, onState, onTransfer }) {
     this.dataDir = dataDir;
     this.config = config || {};
     this.saveConfig = saveConfig || (() => {});
@@ -44,6 +45,7 @@ class Engine {
       this._emit();
     };
     this.onState = onState || (() => {});
+    this.onTransfer = onTransfer || (() => {});
     this.tg = null;
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.server = null;
@@ -62,6 +64,8 @@ class Engine {
   /** Onde ficam os caches (padrão: pasta de dados; a pessoa pode escolher outro disco em Opções). */
   _pastaCache() { return this.config.pastaCache || this.dataDir; }
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
+  _limiteUploadKBps() { const kbps = Number(this.config.uploadLimitKBps); return Number.isFinite(kbps) ? Math.max(0, Math.min(10240, kbps)) : 0; }
+  _cacheMaxAgeDays() { const days = Number(this.config.cacheMaxAgeDays); return Number.isFinite(days) ? Math.max(0, Math.min(365, days)) : 0; }
 
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
@@ -69,8 +73,20 @@ class Engine {
 
   state() {
     const s = this.index.stats();
+    const files = [...this.index.nodes.values()].filter((n) => n.type === 'file');
+    const topFive = (compare) => {
+      const top = [];
+      for (const n of files) {
+        let i = top.findIndex((x) => compare(n, x) < 0);
+        if (i < 0) i = top.length;
+        if (i < 5) { top.splice(i, 0, n); if (top.length > 5) top.pop(); }
+      }
+      return top.map((n) => ({ path: n.path, size: n.size || 0, mtime: n.mtime || 0 }));
+    };
     return {
       status: this.status,
+      theme: this.config.theme === 'light' ? 'light' : 'dark',
+      language: this.config.language === 'si' ? 'si' : 'en',
       semRede: !!this._semRede,
       user: this.user,
       hasApi: !!this._api(),
@@ -82,14 +98,20 @@ class Engine {
       letter: this.config.letter || 'T',
       cacheSizeGB: this.config.cacheSizeGB || 10,
       modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
+      uploadLimitKBps: this._limiteUploadKBps(),
       pastaCache: this._pastaCache(),
       cachePreviasMB: this._limitePrevias(),
+      cacheMaxAgeDays: this._cacheMaxAgeDays(),
       cifra: this._cifraInfo(),
       freeLetters: this._letters || [],
       winfsp: winfspInstalled(),
       rclone: this.mounter.hasRclone(),
       stats: s,
+      largestFiles: topFive((a, b) => (b.size || 0) - (a.size || 0)),
+      recentFiles: topFive((a, b) => (b.mtime || 0) - (a.mtime || 0)),
       activity: this._atividadeVisivel(),
+      uploadsPaused: !!(this.server && this.server.uploadsPaused),
+      recycleBin: recycleBin.list(this.index),
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
       sync: this._syncInfo(),
@@ -105,7 +127,9 @@ class Engine {
   _atividadeVisivel() {
     if (!this.server) return [];
     const mini = this.miniaturas.atual ? this.miniaturas.atual.split('/').pop() : null;
-    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024));
+    return [...this.server.active.values()]
+      .filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024))
+      .map((a) => ({ id: a.id, type: a.type, name: a.name, done: a.done, total: a.total, paused: a.type === 'enviando' && this.server.uploadsPaused }));
   }
 
   _newClient(session) {
@@ -113,7 +137,7 @@ class Engine {
     const k = this._api();
     if (!k) throw new Error('App key not configured.');
     const lim = this._limitePrevias();
-    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null });
+    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null, uploadLimitKBps: this._limiteUploadKBps(), cacheMaxAgeDays: this._cacheMaxAgeDays() });
     if (this.tg.previas) this.tg.previas.limite = lim * 1024 * 1024;
     this._carregarChave();
   }
@@ -440,6 +464,7 @@ class Engine {
       marcadas: chats.filter((c) => c.on).length, auto: this.config.syncAuto !== false, ultimaBusca: this._ultimaBusca || null,
       modo: this.config.syncModo === 'horario' ? 'horario' : 'intervalo', intervaloMin: this._intervaloSync(), horario: this.config.syncHorario || '03:00',
       proxima: this._proximaSync(),
+      filter: this.config.syncFilter || { categories: ['Photos', 'Videos', 'Music', 'Documents', 'Programs', 'Archives', 'Other'], maxSizeMB: 0 },
       pastas: this.pastas.lista(),
     };
   }
@@ -473,10 +498,15 @@ class Engine {
     return Math.max(ultimo + this._intervaloSync() * 60 * 1000, this._inicioTimers ? this._inicioTimers + 20 * 1000 : 0);
   }
 
-  salvarSync({ conversas, auto, modo, intervaloMin, horario }) {
+  salvarSync({ conversas, auto, modo, intervaloMin, horario, filter }) {
     if (modo !== undefined) this.config.syncModo = modo === 'horario' ? 'horario' : 'intervalo';
     if (intervaloMin !== undefined) this.config.syncIntervaloMin = Math.max(5, Math.min(24 * 60, Number(intervaloMin) || 15));
     if (horario !== undefined && /^\d{1,2}:\d{2}$/.test(String(horario))) this.config.syncHorario = String(horario).padStart(5, '0');
+    if (filter !== undefined) {
+      const valid = ['Photos', 'Videos', 'Music', 'Documents', 'Programs', 'Archives', 'Other'];
+      this.config.syncFilter = { categories: [...new Set((filter.categories || []).filter((x) => valid.includes(x)))], maxSizeMB: Math.max(0, Math.min(2000, Number(filter.maxSizeMB) || 0)) };
+      this.saveConfig(this.config);
+    }
     if (modo !== undefined || intervaloMin !== undefined || horario !== undefined) this.saveConfig(this.config);
     const meta = this.index.meta;
     meta.sync = meta.sync || {};
@@ -507,6 +537,7 @@ class Engine {
           log: this.log,
           progresso: (pr) => { this._syncProg = pr; this._emit(); },
           cancelado: () => this._parando,
+          filter: this.config.syncFilter || { categories: ['Photos', 'Videos', 'Music', 'Documents', 'Programs', 'Archives', 'Other'], maxSizeMB: 0 },
         });
         this.index.meta.sync.ultimo = Date.now();
         this.index.changed();
@@ -589,9 +620,11 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, transferencia: (info) => this.onTransfer(info), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+
     });
     await this.server.listen(0);
+    await this.purgeTrash().catch((e) => this.log('Recycle Bin cleanup failed:', e.message));
     this.log('Local server ready on port', this.server.port);
   }
 
@@ -648,6 +681,66 @@ class Engine {
     this._emit();
   }
 
+  pauseUploads() { if (!this.server) throw new Error('Sign in and mount the drive first.'); return this.server.pauseUploads(); }
+  resumeUploads() { if (!this.server) throw new Error('Sign in and mount the drive first.'); return this.server.resumeUploads(); }
+  cancelUpload(id) { if (!this.server || !this.server.cancelUpload(id)) throw new Error('That upload is no longer active.'); return true; }
+
+  searchFiles({ query = '', favoritesOnly = false } = {}) {
+    const q = String(query || '').trim().toLocaleLowerCase();
+    const favorites = new Set((this.config.favoritePaths || []).map(keyOf));
+    return [...this.index.nodes.values()].filter((n) => n.type === 'file')
+      .filter((n) => (!q || n.path.toLocaleLowerCase().includes(q)) && (!favoritesOnly || favorites.has(keyOf(n.path))))
+      .sort((a, b) => (favorites.has(keyOf(b.path)) - favorites.has(keyOf(a.path))) || a.path.localeCompare(b.path))
+      .slice(0, 200)
+      .map((n) => ({ path: n.path, size: n.size || 0, mtime: n.mtime || 0, favorite: favorites.has(keyOf(n.path)) }));
+  }
+
+  setFavorite(p, favorite) {
+    const node = this.index.get(norm(p));
+    if (!node || node.type !== 'file') throw new Error('File not found.');
+    const paths = new Map((this.config.favoritePaths || []).map((x) => [keyOf(x), x]));
+    if (favorite) paths.set(keyOf(node.path), node.path); else paths.delete(keyOf(node.path));
+    this.config.favoritePaths = [...paths.values()];
+    this.saveConfig(this.config);
+    return true;
+  }
+
+  driveFilePath(p) {
+    const node = this.index.get(norm(p));
+    if (!node || node.type !== 'file') throw new Error('File not found.');
+    if (!this.mounter.letter) throw new Error('Mount the drive before opening a file.');
+    return `${this.mounter.letter}:\\${node.path.slice(1).replace(/\//g, '\\')}`;
+  }
+
+  async restoreTrash(id) {
+    const p = recycleBin.restore(this.index, id);
+    const linked = this.pastas.entrada(p);
+    if (linked && linked.off && keyOf(linked.path) === keyOf(p)) {
+      linked.off = false; linked.lastId = 0; linked.at = Date.now();
+      this.index.changed();
+      this.cicloPastas(false).catch((e) => this.log('Could not resync restored folder:', e.message));
+    }
+    this.log(`Restored ${p} from the Recycle Bin.`);
+    this._emit();
+    return p;
+  }
+
+  async emptyTrash(id) {
+    const removed = recycleBin.empty(this.index, id);
+    if (this.server) await this.server._deleteOrphans(removed);
+    this.log(`Permanently deleted ${removed.length} stored part(s) from the Recycle Bin.`);
+    this._emit();
+    return true;
+  }
+
+  async purgeTrash() {
+    const days = Math.max(1, Math.min(365, Number(this.config.recycleBinDays) || 30));
+    const removed = recycleBin.purgeExpired(this.index, days);
+    if (removed.length && this.server) await this.server._deleteOrphans(removed);
+    if (removed.length) this.log(`Recycle Bin cleanup removed ${removed.length} expired stored part(s).`);
+    return removed.length;
+  }
+
   /** Liga/desliga o pré-carregamento de ícones e miniaturas. */
   setMiniaturas(ligado) {
     this.config.miniaturas = !!ligado;
@@ -659,6 +752,22 @@ class Engine {
 
   setCacheSize(gb) {
     this.config.cacheSizeGB = Math.max(1, Math.min(500, Number(gb) || 10));
+    this.saveConfig(this.config);
+    this._emit();
+  }
+
+  setUploadLimit(kbps) {
+    const n = Number(kbps);
+    this.config.uploadLimitKBps = Number.isFinite(n) ? Math.max(0, Math.min(10240, Math.round(n))) : 0;
+    if (this.tg && this.tg.uploadLimiter) this.tg.uploadLimiter.setRate(this.config.uploadLimitKBps * 1024);
+    this.saveConfig(this.config);
+    this._emit();
+  }
+
+  setCacheMaxAgeDays(days) {
+    const n = Number(days);
+    this.config.cacheMaxAgeDays = Number.isFinite(n) ? Math.max(0, Math.min(365, Math.round(n))) : 0;
+    if (this.tg && this.tg.previas) this.tg.previas.setMaxAgeDays(this.config.cacheMaxAgeDays).catch((e) => this.log('Cache cleanup failed:', e.message));
     this.saveConfig(this.config);
     this._emit();
   }
@@ -694,11 +803,19 @@ class Engine {
       this._trocarPrevias = false;
       const { Previas } = require('./previas');
       const lim = this._limitePrevias();
-      if (lim <= 0) { if (this.tg.previas) this.tg.previas.limpar().catch(() => {}); this.tg.previas = null; }
-      else {
+      if (lim <= 0) {
+        if (this.tg.previas) { this.tg.previas.limpar().catch(() => {}); this.tg.previas.close(); }
+        this.tg.previas = null;
+      } else {
         const dir = path.join(this._pastaCache(), 'previas');
-        if (!this.tg.previas || this.tg.previas.dir !== dir) this.tg.previas = new Previas(dir, lim * 1024 * 1024);
-        else { this.tg.previas.limite = lim * 1024 * 1024; this.tg.previas.pronto.then(() => this.tg.previas.total > this.tg.previas.limite && this.tg.previas._enxugar()).catch(() => {}); }
+        if (!this.tg.previas || this.tg.previas.dir !== dir) {
+          if (this.tg.previas) this.tg.previas.close();
+          this.tg.previas = new Previas(dir, lim * 1024 * 1024, this._cacheMaxAgeDays());
+        } else {
+          this.tg.previas.limite = lim * 1024 * 1024;
+          this.tg.previas.setMaxAgeDays(this._cacheMaxAgeDays()).catch(() => {});
+          this.tg.previas.pronto.then(() => this.tg.previas.total > this.tg.previas.limite && this.tg.previas._enxugar()).catch(() => {});
+        }
       }
     }
     this._emit();
