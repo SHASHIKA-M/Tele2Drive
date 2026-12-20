@@ -85,7 +85,7 @@
   </section>
 
   <!-- Panel -->
-  <section id="telaUnidade" class="tela oculto">
+  <section id="telaUnidade" class="tela tela-drive oculto">
     <div class="aviso beta">⚠️ <b>Beta version.</b> Tele2Drive is still being tested: only use it with files you have a copy of somewhere else. Don't put your only personal or important files here for now.</div>
     <div class="disco" id="disco">
       <div class="disco-icone"><img src="../assets/icon.png" alt=""></div>
@@ -95,6 +95,12 @@
         <div class="barra"><i style="width:2%"></i></div>
         <small id="discoUso">∞ free</small>
       </div>
+      <div class="grade">
+        <div class="numero"><b id="nArq">0</b><span>files</span></div>
+        <div class="numero"><b id="nPastas">0</b><span>folders</span></div>
+        <div class="numero"><b id="nUso">0 B</b><span>on Telegram</span></div>
+        <div class="numero"><b id="nModo">—</b><span>mode</span></div>
+      </div>
       <div class="disco-acoes">
         <label class="letra">Letter<select id="letra"></select></label>
         <button class="prim" id="btMontar">Mount drive</button>
@@ -103,29 +109,24 @@
       </div>
     </div>
 
-    <div class="grade">
-      <div class="numero"><b id="nArq">0</b><span>files</span></div>
-      <div class="numero"><b id="nPastas">0</b><span>folders</span></div>
-      <div class="numero"><b id="nUso">0 B</b><span>on Telegram</span></div>
-      <div class="numero"><b id="nModo">—</b><span>mode</span></div>
-    </div>
-
-    <div class="cartao">
+    <div class="cartao storage-card">
       <h2>Storage overview</h2>
       <div class="overview-grid"><div><b>Largest files</b><div id="largestFiles" class="overview-list"></div></div><div><b>Recently added or changed</b><div id="recentFiles" class="overview-list"></div></div></div>
     </div>
 
-    <div class="cartao">
-      <h2>Search &amp; favorites</h2>
-      <div class="linha"><input class="largo" id="driveSearch" placeholder="Search files..."><label class="chave"><input id="favoritesOnly" type="checkbox"> Favorites only</label></div>
-      <div id="driveResults" class="file-results"><p class="vazio">Search your drive index or mark files as favorites.</p></div>
-    </div>
+    <div class="drive-lower">
+      <div class="cartao">
+        <h2>Search &amp; favorites</h2>
+        <div class="linha"><input class="largo" id="driveSearch" placeholder="Search files..."><label class="chave"><input id="favoritesOnly" type="checkbox"> Favorites only</label></div>
+        <div id="driveResults" class="file-results"><p class="vazio">Search your drive index or mark files as favorites.</p></div>
+      </div>
 
-    <div class="cartao">
-      <h2>Transfers</h2>
-      <p class="dica">Temporary Telegram upload errors are retried automatically. Pause/resume all uploads or cancel an individual one here.</p>
-      <div class="acoes"><button class="sec" id="btPauseUploads">Pause uploads</button><button class="sec oculto" id="btResumeUploads">Resume uploads</button></div>
-      <div id="atividade" class="atividade"><p class="vazio">No transfers right now.</p></div>
+      <div class="cartao">
+        <h2>Transfers</h2>
+        <p class="dica">Temporary Telegram upload errors are retried automatically. Pause/resume all uploads or cancel an individual one here.</p>
+        <div class="acoes"><button class="sec" id="btPauseUploads">Pause uploads</button><button class="sec oculto" id="btResumeUploads">Resume uploads</button></div>
+        <div id="atividade" class="atividade"><p class="vazio">No transfers right now.</p></div>
+      </div>
     </div>
     <div class="aviso oculto" id="avisoWinfsp">
       <span>The <b>WinFsp</b> component is missing: without it the drive only accepts files up to 50 MB. It ships with Tele2Drive, just install it (Windows will ask for permission).</span>
@@ -330,7 +331,7 @@
 
 <footer class="rodape">
   <span>Modified by <b>dimzfrantic</b> · Based on Xerife TeleDisco</span>
-  <span id="versaoApp">v0.13.1</span>
+  <span id="versaoApp">v0.13.2</span>
 </footer>
 <script type="module" src="app.js"></script>
 </body>

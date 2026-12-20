@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.13.1%20beta-2AABEE?style=for-the-badge" alt="Version 0.13.1 beta">
+  <img src="https://img.shields.io/badge/version-0.13.2%20beta-2AABEE?style=for-the-badge" alt="Version 0.13.2 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English%20%7C%20Sinhala-3DFF9A?style=for-the-badge" alt="English and Sinhala UI options">
 </p>

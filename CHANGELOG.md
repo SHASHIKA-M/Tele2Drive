@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.2 beta
+
+- Refreshed the Drive screen with a premium midnight dashboard, responsive layout, updated storage cards, and integrated drive metrics.
+- Collapsed both Largest files and Recently added or changed to one row initially, with independent See more/Show less controls.
+
 ## 0.13.1 beta
 
 - Updated Windows application author/publisher metadata to SHASHIKA-M.
