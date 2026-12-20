@@ -1,33 +1,50 @@
-Tele2Drive — license of use
-Copyright (c) 2026 dimzfrantic (English fork)
-Original program "Xerife TeleDisco" Copyright (c) 2026 Xerife Tech · youtube.com/@xerifetech
+# Tele2Drive — License of Use
 
-This is an unofficial English fork of Xerife TeleDisco. It is distributed under the same terms as
-the original program, reproduced below in English. The original Portuguese text in LICENCA.txt is
-the authoritative version; if the two ever disagree, LICENCA.txt wins.
+Copyright (c) 2026 SHASHIKA-M (English Fork)
 
-Tele2Drive is FREE.
+**Modified by SHASHIKA-M · Based on KINETIX-LAB**
 
-You may:
-  • use it on as many computers as you like, at home or at work;
-  • share the installer or the portable version without modifying the files, as long as the credit
-    "Created by Xerife Tech" is kept;
-  • study the code and build your own copy for personal use, with your own Telegram app key
-    (my.telegram.org).
+---
 
-You may not:
-  • sell Tele2Drive, charge for it, or bundle it into paid packages;
-  • distribute modified versions as if they were the original.
+This is an unofficial English fork of the original Xerife TeleDisco program, with its own name, branding, and identity.
 
-This fork is published as source code with clear attribution to Xerife Tech, under a different name
-and a different identity, and it is not presented as the original program.
+The original Portuguese license in `LICENCA.txt` is the authoritative version. If any differences arise between this English version and the original Portuguese license, `LICENCA.txt` takes precedence.
 
-Tele2Drive is not affiliated with Telegram. Files stay in the user's own account, and the user is
-responsible for what is stored there and for following Telegram's terms. The program is provided
-"as is", without warranties of any kind: the authors are not liable for damage or data loss. Keep a
-copy of anything irreplaceable in more than one place.
+## Tele2Drive is FREE.
 
-Third-party components (each under its own license):
-  • rclone — MIT (vendor/LICENSE-rclone.txt)
-  • WinFsp — GPLv3 with FLOSS exception (vendor/LICENSE-winfsp.txt)
-  • GramJS — MIT · Electron — MIT
+### You may:
+- Use it on as many computers as you like, at home or at work.
+- Share the original installer or portable version without modifying the files, as long as the credit **"Created by Xerife Tech"** is retained.
+- Study the source code and compile your own copy for personal use, using your own Telegram app credentials from `my.telegram.org`.
+
+### You may not:
+- Sell Tele2Drive, charge for it, or include it in paid packages.
+- Distribute modified versions as if they were the original Xerife TeleDisco program.
+
+## Disclaimer
+
+Tele2Drive is not affiliated with Telegram.
+
+Files remain in the user's own Telegram account. Users are responsible for the content they store and for complying with Telegram's terms of service.
+
+The software is provided **"AS IS"**, without warranties of any kind. The original author and contributors are not responsible for damages or data loss resulting from its use.
+
+Always keep multiple backups of important or irreplaceable files.
+
+## Third-Party Components
+
+Each third-party component is distributed under its own license:
+
+- **rclone** — MIT (`vendor/LICENSE-rclone.txt`)
+- **WinFsp** — GPLv3 with FLOSS exception (`vendor/LICENSE-winfsp.txt`)
+- **GramJS** — MIT
+- **Electron** — MIT
+
+---
+
+### Project Credits
+
+**Project Name:** Tele2Drive  
+**Project Branding:** KINETIX-LAB  
+**Modified by:** SHASHIKA-M  
+**Copyright Year:** 2026
