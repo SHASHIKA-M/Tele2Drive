@@ -1,0 +1,81 @@
+name: Attach public Windows build to v0.12.0
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-attach:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the released source
+        uses: actions/checkout@v4
+        with:
+          ref: v0.12.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Download pinned Windows support binaries
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $temp = Join-Path $env:RUNNER_TEMP 'tele2drive-vendor'
+          New-Item -ItemType Directory -Force $temp | Out-Null
+          gh release download v1.76.1 --repo rclone/rclone --pattern 'rclone-v1.76.1-windows-amd64.zip' --pattern SHA256SUMS --dir $temp
+          $zip = Join-Path $temp 'rclone-v1.76.1-windows-amd64.zip'
+          $line = Get-Content (Join-Path $temp 'SHA256SUMS') | Where-Object { $_ -match 'rclone-v1\.76\.1-windows-amd64\.zip' } | Select-Object -First 1
+          if (-not $line) { throw 'Missing rclone SHA256 entry.' }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw 'rclone archive checksum mismatch.' }
+          Expand-Archive $zip (Join-Path $temp 'rclone') -Force
+          New-Item -ItemType Directory -Force vendor | Out-Null
+          Copy-Item (Join-Path $temp 'rclone/rclone.exe') vendor/rclone.exe -Force
+
+          gh release download v2.2 --repo winfsp/winfsp --pattern 'winfsp-2.2.26323.msi' --dir $temp
+          Copy-Item (Join-Path $temp 'winfsp-2.2.26323.msi') vendor/winfsp.msi -Force
+
+      - name: Install dependencies and build public installer + portable app
+        run: |
+          npm ci
+          npm run dist:public
+
+      - name: Prepare stable release download names and checksums
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $setup = "dist-public/Tele2Drive-Public-$version-setup.exe"
+          $portable = "dist-public/Tele2Drive-Public-$version-portable.exe"
+          if (-not (Test-Path $setup) -or -not (Test-Path $portable)) { throw 'Expected public build outputs were not created.' }
+          Copy-Item $setup dist-public/Tele2Drive-Public-Setup.exe -Force
+          Copy-Item $portable dist-public/Tele2Drive-Public-Portable.exe -Force
+          $assets = @('dist-public/Tele2Drive-Public-Setup.exe', 'dist-public/Tele2Drive-Public-Portable.exe')
+          Get-FileHash -Path $assets -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))" } |
+            Set-Content dist-public/SHA256SUMS.txt -Encoding ascii
+
+      - name: Upload executables to the existing v0.12.0 release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload v0.12.0 dist-public/Tele2Drive-Public-Setup.exe dist-public/Tele2Drive-Public-Portable.exe dist-public/SHA256SUMS.txt --repo ${{ github.repository }} --clobber
+          $notes = @'
+          ## Tele2Drive 0.12.0 beta
+
+          - Added upload speed limits and active upload pause/resume/cancel controls.
+          - Added optional upload notifications, sync filters, preview-cache age cleanup, and a Recycle Bin.
+          - Added drive search/favorites, storage overview, light theme, and basic Sinhala UI labels.
+          - Updated README downloads to the public Windows installer and portable executables.
+
+          **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).
+          Verify with `SHA256SUMS.txt`. These public builds require the user to enter their own Telegram API key.
+          '@
+          gh release edit v0.12.0 --repo ${{ github.repository }} --notes $notes
