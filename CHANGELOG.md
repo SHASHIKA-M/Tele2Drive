@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1 beta
+
+- Updated Windows application author/publisher metadata to SHASHIKA-M.
+- Kept the original-program attribution required by the project's license.
+
 ## 0.13.0 beta
 
 - Added SHA-256 checksums for newly uploaded files and an integrity verification report for available stored content.

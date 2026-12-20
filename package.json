@@ -1,9 +1,9 @@
 {
   "name": "tele2drive",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Tele2Drive - use Telegram as an unlimited drive on Windows",
   "main": "main.js",
-  "author": "dimzfrantic",
+  "author": "SHASHIKA-M",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
@@ -18,7 +18,7 @@
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
     "productName": "Tele2Drive",
-    "copyright": "Modified by dimzfrantic - based on Xerife TeleDisco by Xerife Tech",
+    "copyright": "Copyright © SHASHIKA-M - based on Xerife TeleDisco by Xerife Tech",
     "files": [
       "main.js",
       "preload.js",
