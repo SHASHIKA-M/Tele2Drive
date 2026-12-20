@@ -143,7 +143,7 @@ class IndexStore {
   }
 
   /** Grava/atualiza arquivo. Retorna as partes antigas (para apagar no Telegram se ficarem órfãs). */
-  putFile(p, { size, parts, mtime }) {
+  putFile(p, { size, parts, mtime, sha256 }) {
     const n = norm(p);
     const parent = this.get(parentOf(n));
     if (!parent || parent.type !== 'dir') throw Object.assign(new Error('Parent folder does not exist'), { code: 'ENOENT' });
@@ -151,6 +151,7 @@ class IndexStore {
     if (old && old.type === 'dir') throw Object.assign(new Error('It is a folder'), { code: 'EISDIR' });
     const now = Date.now();
     const node = { path: old ? old.path : n, type: 'file', size, parts, mtime: mtime || now, ctime: old ? old.ctime : now };
+    if (typeof sha256 === 'string' && /^[a-f0-9]{64}$/i.test(sha256)) node.sha256 = sha256.toLowerCase();
     if (old) this.nodes.set(keyOf(n), node); else this._insert(node);
     this._clearTomb(keyOf(n));
     this.changed();

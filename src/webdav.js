@@ -40,6 +40,9 @@ class DriveServer {
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
     this.active = new Map(); // id -> {type, name, done, total, req}
     this.uploadsPaused = false;
+    this.maxConcurrentUploads = 2;
+    this._activeUploads = 0;
+    this._uploadQueue = [];
     this._pauseWaiters = new Set();
   }
 
@@ -73,6 +76,43 @@ class DriveServer {
   }
   _untrack(t) { this.active.delete(t.id); this.onActivity(); }
 
+  _acquireUpload(task) {
+    if (task.cancelled) return Promise.reject(new Error('Upload cancelled'));
+    if (this._activeUploads < this.maxConcurrentUploads) {
+      this._activeUploads++;
+      task.type = 'enviando';
+      this.onActivity();
+      return Promise.resolve();
+    }
+    task.type = 'queued';
+    this.onActivity();
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        task,
+        resolve: () => { task.cancelWait = null; task.type = 'enviando'; this.onActivity(); resolve(); },
+        reject,
+      };
+      task.cancelWait = () => {
+        const i = this._uploadQueue.indexOf(waiter);
+        if (i >= 0) this._uploadQueue.splice(i, 1);
+        reject(new Error('Upload cancelled'));
+      };
+      this._uploadQueue.push(waiter);
+    });
+  }
+
+  _releaseUpload() {
+    if (this._activeUploads > 0) this._activeUploads--;
+    while (this._uploadQueue.length) {
+      const waiter = this._uploadQueue.shift();
+      if (waiter.task.cancelled) { waiter.reject(new Error('Upload cancelled')); continue; }
+      this._activeUploads++;
+      waiter.resolve();
+      break;
+    }
+    this.onActivity();
+  }
+
   pauseUploads() { this.uploadsPaused = true; this.onActivity(); return true; }
   resumeUploads() {
     this.uploadsPaused = false;
@@ -82,8 +122,9 @@ class DriveServer {
   }
   cancelUpload(id) {
     const task = this.active.get(String(id));
-    if (!task || task.type !== 'enviando' || !task.req) return false;
+    if (!task || !['enviando', 'queued'].includes(task.type) || !task.req) return false;
     task.cancelled = true;
+    if (task.cancelWait) task.cancelWait();
     if (task.wake) task.wake();
     task.req.destroy();
     this.onActivity();
@@ -275,9 +316,11 @@ class DriveServer {
     const nPartes = total !== null ? Math.max(1, Math.ceil(total / PART_SIZE)) : null;
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
     const parts = [];
-    const t = this._track('enviando', name, total || 0, req);
-    let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0;
+    const t = this._track('queued', name, total || 0, req);
+    let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0, slot = false;
+    const contentHash = crypto.createHash('sha256');
     try {
+      await this._acquireUpload(t); slot = true;
       ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
       const abrir = () => {
         const i = parts.length;
@@ -300,6 +343,7 @@ class DriveServer {
       let fim = false;
       req.on('aborted', () => { fim = true; });
       for await (let chunk of req) {
+        contentHash.update(chunk);
         await this._waitUploads(t);
         if (t.cancelled || req.destroyed) throw new Error('Upload cancelled');
         while (chunk.length) {
@@ -321,15 +365,18 @@ class DriveServer {
       if (envio) envio.cancelar();
       // desfaz o que já subiu
       if (parts.length) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});
+      if (slot) this._releaseUpload();
       this._untrack(t);
       if (this.ganchos.transferencia) { try { this.ganchos.transferencia({ success: false, cancelled: !!t.cancelled, name, error: e.message }); } catch {} }
       throw e;
     }
+    if (slot) this._releaseUpload();
     this._untrack(t);
 
     // grava no índice e apaga a versão antiga (se ninguém mais usa)
     const size = parts.reduce((a, x) => a + x.size, 0);
-    const old = this.index.putFile(p, { size, parts });
+    const sha256 = contentHash.digest('hex');
+    const old = this.index.putFile(p, { size, parts, sha256 });
     const seg = Math.max((Date.now() - t.started) / 1000, 0.1);
     this.log(`Sent to Telegram: ${p} (${(size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s${chave ? ', encrypted' : ''})`);
     if (this.ganchos.transferencia) { try { this.ganchos.transferencia({ success: true, name, size }); } catch {} }

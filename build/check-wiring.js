@@ -33,6 +33,10 @@ const checks = {
   'library/transfer IPC wired': ['pauseUploads', 'resumeUploads', 'cancelUpload', 'searchFiles', 'setFavorite', 'openDriveFile', 'restoreTrash', 'emptyTrash']
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
   'sync filters wired': /filter:\s*this\.config\.syncFilter/.test(engine) && /data-filter-category/.test(html),
+  'recovery IPC wired': ['exportIndexBackup', 'importIndexBackup', 'verifyIntegrity', 'exportDiagnostics']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
+  'recovery controls exist': ['btExportIndex', 'btImportIndex', 'btVerifyIntegrity', 'btExportDiagnostics', 'diagnostics', 'integrityIssues', 'syncConflicts']
+    .every((id) => htmlIds.has(id) && js.includes(`$('${id}')`)),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

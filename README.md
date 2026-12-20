@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.12.0%20beta-2AABEE?style=for-the-badge" alt="Version 0.12.0 beta">
+  <img src="https://img.shields.io/badge/version-0.13.0%20beta-2AABEE?style=for-the-badge" alt="Version 0.13.0 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English%20%7C%20Sinhala-3DFF9A?style=for-the-badge" alt="English and Sinhala UI options">
 </p>
@@ -81,8 +81,20 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 - **Fast icons and thumbnails:** a load cache (size of your choice, from off up to 10 GB) plus
   background pre-loading of thumbnails for photos, videos, PDFs, documents and program icons. Cached
   previews can also be removed automatically after a chosen age.
-- **Upload controls:** pause/resume uploads or cancel an active transfer. Temporary Telegram part
-  errors are retried automatically. An optional desktop notice reports upload success or failure.
+- **Upload controls:** pause/resume uploads or cancel an active transfer. At most two uploads run
+  at once; extra copies wait in a visible queue. Telegram part errors use bounded retries. An optional
+  desktop notice reports upload success or failure.
+- **Integrity checks:** new drive uploads get a SHA-256 checksum in the index. You can verify those
+  files against Telegram; older imported files without a checksum are reported as unverifiable.
+  Verification reads the complete file and uses bandwidth; it reports missing or changed data but
+  cannot recreate a damaged file without a separate local copy.
+- **Index recovery:** export/import a local JSON index backup. Import merges it with the current
+  index instead of replacing it; the file contents remain in Telegram. The backup contains private
+  file/folder names and Telegram references, so store it somewhere safe.
+- **Sync conflicts:** if two PCs independently change the same file, both versions are kept; one is
+  named with a stable “sync conflict” suffix instead of silently discarding the other.
+- **Diagnostics:** a safe system-health report can be exported without Telegram credentials,
+  session tokens or log contents.
 - **Search and favorites:** search the drive index, mark files as favorites and open a result from the app.
 - **Recycle Bin:** deleted drive entries can be restored for 7 days to 1 year (30 days by default);
   permanently deleting an entry removes orphaned Telegram messages only when nothing else uses them;
@@ -91,8 +103,10 @@ your PC", click **More info › Run anyway** (the program has no paid code-signi
 - **Storage overview:** see file/folder totals, largest files and recent changes.
 - **Appearance:** choose dark or light theme and English or basic Sinhala UI text.
 - **System tray:** closing the window does not unmount anything; the app keeps running quietly.
-- **Update notice:** once a day the app asks GitHub whether a newer release exists and shows a
-  banner with a link to it. Nothing is downloaded or installed automatically.
+- **Update notice:** once an hour the app checks GitHub for a newer release. The banner offers the
+  matching public installer or portable `.exe`; clicking Download opens that release asset in your
+  browser. Nothing is installed automatically. If GitHub's “latest release” endpoint has no result,
+  the app falls back to the published release list.
 - **Log file** (`registro.log` inside the data folder) for troubleshooting.
 
 ## How it works

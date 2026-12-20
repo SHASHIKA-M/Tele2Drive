@@ -10,6 +10,7 @@ const INTERVALO_MS = 60 * 60 * 1000;        // check at most once an hour
 const TIMEOUT_MS = 8000;
 const URL_PREFIXO = `https://github.com/${REPO}/releases/tag/`;
 const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+const API_RELEASES_URL = `https://api.github.com/repos/${REPO}/releases?per_page=20`;
 
 // "v0.11.0" -> [0, 11, 0]; anything unparseable -> null
 function parseVersao(v) {
@@ -37,14 +38,14 @@ function precisaChecar(cache, agora = Date.now(), intervalo = INTERVALO_MS) {
 
 // What to show the user: null, or { versao, url } for a release newer than the running one.
 // A version the user chose to skip stays hidden until something even newer shows up.
-function avaliar({ atual, cache, ignorada }) {
+function avaliar({ atual, cache, ignorada, portable = false }) {
   if (!cache || !cache.tag) return null;
   if (comparar(cache.tag, atual) <= 0) return null;
   if (ignorada && comparar(ignorada, cache.tag) >= 0) return null;
-  return {
-    versao: String(cache.tag).replace(/^v/i, ''),
-    url: cache.url || URL_PREFIXO + cache.tag,
-  };
+  const r = { versao: String(cache.tag).replace(/^v/i, ''), url: cache.url || URL_PREFIXO + cache.tag };
+  const asset = portable ? cache.portable : cache.setup;
+  if (asset && asset.name && asset.url) { r.downloadUrl = asset.url; r.assetName = asset.name; }
+  return r;
 }
 
 // GET a JSON document. Follows one redirect (api.github.com does not need it today, but a
@@ -81,17 +82,35 @@ function httpJson(url, { timeout = TIMEOUT_MS } = {}) {
   });
 }
 
-// Newest published, non-prerelease release. Returns { tag, url } or throws.
+// Newest published, non-prerelease release. If GitHub's /latest endpoint returns 404 (for
+// example when a repository has no designated latest release), fall back to its published list.
 async function buscarRelease({ fetchJson } = {}) {
   const pegar = fetchJson || httpJson;
-  const j = await pegar(API_URL);
-  if (!j || typeof j !== 'object') throw new Error('empty response');
+  let j;
+  try { j = await pegar(API_URL); }
+  catch (e) {
+    if (!/HTTP 404/.test(e.message || '')) throw e;
+    const lista = await pegar(API_RELEASES_URL).catch((err) => {
+      if (/HTTP 404/.test(err.message || '')) throw new Error('GitHub could not find this project’s published releases. Check the app update repository and internet connection.');
+      throw err;
+    });
+    if (!Array.isArray(lista)) throw new Error('GitHub returned an invalid release list.');
+    j = lista.filter((r) => r && !r.draft && !r.prerelease && parseVersao(r.tag_name))
+      .sort((a, b) => comparar(b.tag_name, a.tag_name))[0];
+  }
+  if (!j || typeof j !== 'object') throw new Error('No published Tele2Drive release was found.');
   if (j.draft || j.prerelease) throw new Error('latest release is a draft or prerelease');
   if (!parseVersao(j.tag_name)) throw new Error(`unexpected tag: ${j.tag_name}`);
-  return { tag: String(j.tag_name), url: j.html_url || URL_PREFIXO + j.tag_name };
+  const out = { tag: String(j.tag_name), url: j.html_url || URL_PREFIXO + j.tag_name };
+  const assets = Array.isArray(j.assets) ? j.assets : [];
+  const setup = assets.find((a) => a.name === 'Tele2Drive-Public-Setup.exe');
+  const portable = assets.find((a) => a.name === 'Tele2Drive-Public-Portable.exe');
+  if (setup && String(setup.browser_download_url || '').startsWith(`https://github.com/${REPO}/releases/download/`)) out.setup = { name: setup.name, url: setup.browser_download_url };
+  if (portable && String(portable.browser_download_url || '').startsWith(`https://github.com/${REPO}/releases/download/`)) out.portable = { name: portable.name, url: portable.browser_download_url };
+  return out;
 }
 
 module.exports = {
-  REPO, INTERVALO_MS, API_URL, URL_PREFIXO,
+  REPO, INTERVALO_MS, API_URL, API_RELEASES_URL, URL_PREFIXO,
   parseVersao, comparar, precisaChecar, avaliar, httpJson, buscarRelease,
 };

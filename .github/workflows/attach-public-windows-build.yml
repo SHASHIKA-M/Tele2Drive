@@ -1,7 +1,13 @@
-name: Attach public Windows build to v0.12.0
+name: Build and attach public Windows release
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and attach assets to
+        required: true
+        default: v0.13.0
+        type: string
 
 permissions:
   contents: write
@@ -13,7 +19,18 @@ jobs:
       - name: Check out the released source
         uses: actions/checkout@v4
         with:
-          ref: v0.12.0
+          ref: ${{ inputs.tag }}
+
+      - name: Validate release target
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -ne "v$version") { throw "Release tag $env:RELEASE_TAG does not match source version $version." }
+          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) { throw "Release $env:RELEASE_TAG must exist before attaching build assets." }
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -95,21 +112,24 @@ jobs:
             ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))" } |
             Set-Content dist-public/SHA256SUMS.txt -Encoding ascii
 
-      - name: Upload executables to the existing v0.12.0 release
+      - name: Upload executables to the selected release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          gh release upload v0.12.0 dist-public/Tele2Drive-Public-Setup.exe dist-public/Tele2Drive-Public-Portable.exe dist-public/SHA256SUMS.txt --repo ${{ github.repository }} --clobber
+          gh release upload $env:RELEASE_TAG dist-public/Tele2Drive-Public-Setup.exe dist-public/Tele2Drive-Public-Portable.exe dist-public/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --clobber
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $notes = @'
-          ## Tele2Drive 0.12.0 beta
+          ## Tele2Drive {VERSION} beta
 
-          - Added upload speed limits and active upload pause/resume/cancel controls.
-          - Added optional upload notifications, sync filters, preview-cache age cleanup, and a Recycle Bin.
-          - Added drive search/favorites, storage overview, light theme, and basic Sinhala UI labels.
-          - Updated README downloads to the public Windows installer and portable executables.
+          - Added SHA-256 integrity verification and local index backup/merge recovery.
+          - Added a bounded upload queue, safer multi-computer conflict copies, and diagnostics export.
+          - Storage overview now starts with the latest file and can expand to show more.
+          - Update checks offer the matching installer or portable executable for newer releases.
 
           **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).
           Verify with `SHA256SUMS.txt`. These public builds require the user to enter their own Telegram API key.
           '@
-          gh release edit v0.12.0 --repo ${{ github.repository }} --notes $notes
+          $notes = $notes.Replace('{VERSION}', $version)
+          gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --notes $notes

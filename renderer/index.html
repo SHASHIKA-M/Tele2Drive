@@ -158,6 +158,11 @@
       <div class="acoes"><button class="sec" id="btSalvarAgenda">Save schedule</button></div>
       <p class="dica" id="syncProxima"></p>
     </div>
+    <div class="cartao" id="conflictCard">
+      <h2>Sync conflicts</h2>
+      <p class="dica">When two computers edit the same file independently, both versions are kept. The extra copy has a deterministic “sync conflict” suffix.</p>
+      <div id="syncConflicts" class="file-results"><p class="vazio">No conflicting edits found.</p></div>
+    </div>
     <div class="cartao">
       <h2>Folders = private channels</h2>
       <p class="dica">Every folder you create in the drive (outside the Telegram folder) becomes a <b>private channel</b> with the same name, and its files are stored there. And every private channel you create on Telegram, even from your phone, becomes a folder here. What you send in the channel shows up in the folder, and what you delete in the channel disappears from the folder. Renaming the folder renames the channel.</p>
@@ -293,9 +298,11 @@
     </div>
     <div class="cartao">
       <h2>Account and data</h2>
-      <p class="dica">Files are stored in the private channel <b id="nomeCanal">Tele2Drive</b>. The index (names and folders) is also saved in the channel, pinned.</p>
+      <p class="dica">Files are stored in the private channel <b id="nomeCanal">Tele2Drive</b>. The index (names and folders) is also saved in the channel, pinned. A local index export contains private file names and Telegram references, so keep it in a safe place.</p>
       <div class="acoes">
         <button class="sec" id="btBackup">Save index to Telegram now</button>
+        <button class="sec" id="btExportIndex">Export local index backup</button>
+        <button class="sec" id="btImportIndex">Merge an index backup...</button>
         <button class="sec" id="btDados">Open data folder</button>
         <button class="sec" id="btChecarAtualizacao">Check for updates</button>
         <button class="perigo" id="btSair">Sign out</button>
@@ -304,7 +311,17 @@
   </section>
 
   <section id="telaRegistro" class="tela oculto">
-    <h1>Log</h1>
+    <h1>Diagnostics &amp; recovery</h1>
+    <div class="cartao">
+      <h2>System health</h2>
+      <p class="dica">The diagnostics export excludes Telegram credentials, session data, and log contents.</p>
+      <pre id="diagnostics" class="diagnostics"></pre>
+      <div class="acoes"><button class="sec" id="btExportDiagnostics">Export diagnostics...</button><button class="prim" id="btVerifyIntegrity">Verify file integrity</button></div>
+      <p class="dica">Integrity verification reads complete files from Telegram and uses bandwidth. It can verify files uploaded after checksums were added; older imported files are marked as unverifiable. Damaged copies are reported, not automatically replaced. If you still have a good local copy, copy it over the damaged file in the drive to re-upload it.</p>
+      <p id="integrityStatus" class="sync-status"></p>
+      <div id="integrityIssues" class="file-results"></div>
+    </div>
+    <h2>Application log</h2>
     <pre id="log" class="log"></pre>
   </section>
 
@@ -313,7 +330,7 @@
 
 <footer class="rodape">
   <span>Modified by <b>dimzfrantic</b> · Based on Xerife TeleDisco</span>
-  <span id="versaoApp">v0.12.0</span>
+  <span id="versaoApp">v0.13.0</span>
 </footer>
 <script type="module" src="app.js"></script>
 </body>

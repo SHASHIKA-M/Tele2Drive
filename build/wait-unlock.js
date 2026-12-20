@@ -8,11 +8,12 @@ const fs = require('fs');
 const path = require('path');
 
 const raiz = path.join(__dirname, '..');
+const { version } = require('../package.json');
 const alvos = [
-  'dist/Tele2Drive-0.12.0-setup.exe',
-  'dist/Tele2Drive-0.12.0-portable.exe',
-  'dist-public/Tele2Drive-Public-0.12.0-setup.exe',
-  'dist-public/Tele2Drive-Public-0.12.0-portable.exe',
+  `dist/Tele2Drive-${version}-setup.exe`,
+  `dist/Tele2Drive-${version}-portable.exe`,
+  `dist-public/Tele2Drive-Public-${version}-setup.exe`,
+  `dist-public/Tele2Drive-Public-${version}-portable.exe`,
 ].map((p) => path.join(raiz, p));
 
 const limiteMin = Number(process.argv[2]) || 20;

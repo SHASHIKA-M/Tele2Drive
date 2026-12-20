@@ -281,6 +281,38 @@ ipcMain.handle('instalarWinfsp', wrap(async () => {
 ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
+ipcMain.handle('exportIndexBackup', wrap(async () => {
+  const r = await dialog.showSaveDialog(win, { title: 'Export Tele2Drive index backup', defaultPath: 'Tele2Drive-index-backup.json', filters: [{ name: 'JSON backup', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return false;
+  const data = { ...engine.index.toJSON(), exportedAt: new Date().toISOString(), note: 'Index metadata only; file contents remain in Telegram.' };
+  const tmp = r.filePath + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.renameSync(tmp, r.filePath);
+  engine.log('Index backup exported to a local JSON file.');
+  return true;
+}));
+ipcMain.handle('importIndexBackup', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Import Tele2Drive index backup', properties: ['openFile'], filters: [{ name: 'JSON backup', extensions: ['json'] }] });
+  if (r.canceled || !r.filePaths[0]) return false;
+  const data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+  return engine.importIndexBackup(data);
+}));
+ipcMain.handle('verifyIntegrity', wrap(() => engine.verifyIntegrity()));
+ipcMain.handle('exportDiagnostics', wrap(async () => {
+  const r = await dialog.showSaveDialog(win, { title: 'Export Tele2Drive diagnostics', defaultPath: 'Tele2Drive-diagnostics.json', filters: [{ name: 'JSON report', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return false;
+  const d = engine.diagnostics();
+  // Deliberately exclude account identifiers, API credentials, session tokens, file paths, and log lines.
+  delete d.recentLog;
+  if (d.integrityCheck) {
+    const { currentPath, issues, ...safeCheck } = d.integrityCheck;
+    d.integrityCheck = { ...safeCheck, issueCount: (issues || []).length };
+  }
+  const tmp = r.filePath + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ generatedAt: new Date().toISOString(), ...d }, null, 2));
+  fs.renameSync(tmp, r.filePath);
+  return true;
+}));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
 ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
 ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));
@@ -356,7 +388,7 @@ ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
   if (forcar || atualizacao.precisaChecar(config.atualizacao)) {
     try {
       const r = await atualizacao.buscarRelease();
-      config.atualizacao = { checadoEm: Date.now(), tag: r.tag, url: r.url };
+      config.atualizacao = { checadoEm: Date.now(), ...r };
     } catch (e) {
       registrar(`update check failed: ${e.message}`);
       config.atualizacao = { ...(config.atualizacao || {}), checadoEm: Date.now() };
@@ -369,6 +401,7 @@ ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
     atual,
     cache: config.atualizacao,
     ignorada: forcar ? null : config.atualizacaoIgnorada,
+    portable: !!portableDir,
   });
   return nova ? { disponivel: true, atual, ...nova } : { disponivel: false, atual };
 }));
@@ -381,9 +414,13 @@ ipcMain.handle('ignorarAtualizacao', wrap(async (versao) => {
 }));
 
 ipcMain.handle('abrirAtualizacao', wrap(async () => {
-  const url = (config.atualizacao && config.atualizacao.url) || '';
-  // never open anything but this project's own release pages
-  if (!url.startsWith(`https://github.com/${atualizacao.REPO}/releases/`)) throw new Error('No release page to open yet.');
+  const cached = config.atualizacao || {};
+  const asset = portableDir ? cached.portable : cached.setup;
+  const url = (asset && asset.url) || cached.url || '';
+  // Open only this repository's release page or its direct published download asset.
+  const trusted = url.startsWith(`https://github.com/${atualizacao.REPO}/releases/tag/`)
+    || url.startsWith(`https://github.com/${atualizacao.REPO}/releases/download/`);
+  if (!trusted) throw new Error('No verified update download is available yet. Check for updates again.');
   await shell.openExternal(url);
-  return true;
+  return { downloaded: !!asset, name: asset && asset.name };
 }));

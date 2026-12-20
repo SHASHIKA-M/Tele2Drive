@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.13.0 beta
+
+- Added SHA-256 checksums for newly uploaded files and an integrity verification report for available stored content.
+- Added local index export/import with merge-based recovery; imported backups do not overwrite the current index.
+- Added a two-upload queue with visible queued state and queued-upload cancellation.
+- Preserved both sides of concurrent multi-PC edits as deterministic sync-conflict copies.
+- Added diagnostics export that excludes credentials, session tokens, file paths, and logs.
+- Added one-click access to the matching public installer/portable download when a newer GitHub release is available, with fallback release lookup on API 404.
+- Simplified Storage overview: show the latest changed file first, with an expandable recent-files list.
+
+### Notes
+
+- Integrity checks read full files and consume bandwidth. Files imported before checksums were added are reported as unverifiable; damaged files need a good local copy to re-upload.
+- Local index backups contain private filenames and Telegram references; store them securely.
+- The update check offers a download but does not install it automatically.
+
 ## 0.12.0 beta
 
 - Added combined upload-speed limits plus pause, resume, and cancel controls for active uploads.
