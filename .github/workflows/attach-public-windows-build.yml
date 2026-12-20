@@ -6,7 +6,7 @@ on:
       tag:
         description: Existing release tag to build and attach assets to
         required: true
-        default: v0.13.0
+        default: v0.13.1
         type: string
 
 permissions:
@@ -127,6 +127,7 @@ jobs:
           - Added a bounded upload queue, safer multi-computer conflict copies, and diagnostics export.
           - Storage overview now starts with the latest file and can expand to show more.
           - Update checks offer the matching installer or portable executable for newer releases.
+          - Updated Windows application publisher metadata to SHASHIKA-M; original-program attribution remains in place.
 
           **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).
           Verify with `SHA256SUMS.txt`. These public builds require the user to enter their own Telegram API key.
