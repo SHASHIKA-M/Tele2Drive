@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.13.2%20beta-2AABEE?style=for-the-badge" alt="Version 0.13.2 beta">
+  <img src="https://img.shields.io/badge/version-0.13.3%20beta-2AABEE?style=for-the-badge" alt="Version 0.13.3 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English%20%7C%20Sinhala-3DFF9A?style=for-the-badge" alt="English and Sinhala UI options">
 </p>
@@ -284,7 +284,7 @@ Original program **Xerife TeleDisco** © 2026 **Xerife Tech** ·
 [youtube.com/@xerifetech](https://www.youtube.com/@xerifetech) ·
 [github.com/XerifeTech-code/xerife-teledisco](https://github.com/XerifeTech-code/xerife-teledisco)
 
-English fork and rebrand: **dimzfrantic**.
+Modified by **SHASHIKA-M** · Based on **KINETIX-LAB**.
 
 Built with [Electron](https://www.electronjs.org/), [GramJS](https://github.com/gram-js/gramjs)
 (MIT), [rclone](https://rclone.org/) (MIT) and [WinFsp](https://winfsp.dev/) (GPLv3 with FLOSS

@@ -42,7 +42,7 @@ const checks = {
   // the update banner may only ever open this project's own release page
   'update link restricted': /url\.startsWith\(`https:\/\/github\.com\/\$\{atualizacao\.REPO\}\/releases\//.test(main),
   'no youtube link': !/youtube|YT_URL|abrirLink/i.test(main + js + html),
-  'footer credit': /Modified by <b>dimzfrantic<\/b> · Based on Xerife TeleDisco/.test(html),
+  'footer branding': /Modified by <b>SHASHIKA-M<\/b> · Based on KINETIX-LAB/.test(html),
 };
 let bad = 0;
 for (const [k, v] of Object.entries(checks)) { console.log((v ? 'ok   ' : 'FAIL ') + k); if (!v) bad++; }

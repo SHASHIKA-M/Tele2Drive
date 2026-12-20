@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.3 beta
+
+- Updated the app footer and README maintainer branding to SHASHIKA-M · Based on KINETIX-LAB.
+- Kept copyright and original-source license notices intact.
+
 ## 0.13.2 beta
 
 - Refreshed the Drive screen with a premium midnight dashboard, responsive layout, updated storage cards, and integrated drive metrics.
