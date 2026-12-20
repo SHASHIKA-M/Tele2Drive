@@ -5,6 +5,7 @@
 //     para a mensagem original. Apagar na unidade NÃO apaga a mensagem original.
 //  2) mescla o índice entre computadores (merge de 3 vias: base, local, remoto).
 const path = require('path');
+const crypto = require('crypto');
 const { keyOf } = require('./index-store');
 
 const PASTA_RAIZ = '/Telegram';
@@ -123,7 +124,7 @@ function migrarCategorias(index, log) {
 }
 
 // ---------- mesclagem entre computadores ----------
-const assinatura = (n) => (!n ? null : n.type === 'dir' ? 'd' : JSON.stringify([n.size, n.parts, n.mtime]));
+const assinatura = (n) => (!n ? null : n.type === 'dir' ? 'd' : JSON.stringify([n.size, n.parts, n.mtime, n.sha256 || null]));
 
 function mesclarMeta(base, local, remoto) {
   const out = { ...(remoto || {}), ...(local || {}) };
@@ -182,11 +183,23 @@ function mesclarIndices(base, local, remoto) {
     if (at > 0 && !(at > 1e12 && now - at > TOMBSTONE_TTL_MS)) tombstones[k] = at;
   }
   const out = new Map();
+  const conflicts = new Map();
+  for (const c of [...(local?.meta?.syncConflicts || []), ...(remoto?.meta?.syncConflicts || [])]) {
+    if (c && c.copy && c.original) conflicts.set(keyOf(c.copy), c);
+  }
   for (const k of new Set([...L.keys(), ...R.keys()])) {
     const b = B.get(k), l = L.get(k), r = R.get(k);
     const sb = assinatura(b), sl = assinatura(l), sr = assinatura(r);
     let pega = null;
-    if (l && r) pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);
+    if (l && r) {
+      if (sl === sr) pega = l;
+      else if (sl === sb) pega = r;
+      else if (sr === sb) pega = l;
+      else {
+        const lt = Number(l.mtime) || 0, rt = Number(r.mtime) || 0;
+        pega = rt > lt || (rt === lt && sr.localeCompare(sl) > 0) ? r : l;
+      }
+    }
     else if (l) pega = b && sl === sb ? null : l;       // apagado no outro computador
     else pega = b && sr === sb ? null : r;              // apagado neste computador
     const tombAt = tombstones[k] || 0;
@@ -196,13 +209,31 @@ function mesclarIndices(base, local, remoto) {
       else delete tombstones[k];
     }
     if (pega) out.set(k, pega);
+    // If both PCs changed the same file since the shared base, keep the chosen newest copy at
+    // its original path and preserve the other version beside it under a deterministic name.
+    if (l && r && sl !== sr && sl !== sb && sr !== sb && l.type === 'file' && r.type === 'file' && pega) {
+      const loser = pega === l ? r : l;
+      const hash = crypto.createHash('sha256').update(JSON.stringify([loser.size, loser.parts, loser.mtime])).digest('hex').slice(0, 8);
+      const ext = path.posix.extname(loser.path);
+      const stem = loser.path.slice(0, loser.path.length - ext.length);
+      let copy = `${stem} (sync conflict ${hash})${ext}`;
+      let suffix = 2;
+      while (out.has(keyOf(copy)) && assinatura(out.get(keyOf(copy))) !== assinatura(loser)) {
+        copy = `${stem} (sync conflict ${hash} ${suffix++})${ext}`;
+      }
+      const copyKey = keyOf(copy);
+      if (!out.has(copyKey)) out.set(copyKey, { ...loser, path: copy });
+      conflicts.set(copyKey, { original: pega.path, copy, detectedAt: Math.max(l.mtime || 0, r.mtime || 0) });
+    }
   }
   const meta = mesclarMeta(base?.meta, local?.meta, remoto?.meta);
+  if (conflicts.size) meta.syncConflicts = [...conflicts.values()].sort((a, b) => a.copy.localeCompare(b.copy));
+  else delete meta.syncConflicts;
   if (Object.keys(tombstones).length) meta.tombstones = tombstones;
   else delete meta.tombstones;
   const nodes = [...out.values()];
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {}) && JSON.stringify(meta.recycleBin || []) === JSON.stringify(remoto?.meta?.recycleBin || []) && JSON.stringify(meta.recycleBinRemoved || {}) === JSON.stringify(remoto?.meta?.recycleBinRemoved || {});
+  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {}) && JSON.stringify(meta.recycleBin || []) === JSON.stringify(remoto?.meta?.recycleBin || []) && JSON.stringify(meta.recycleBinRemoved || {}) === JSON.stringify(remoto?.meta?.recycleBinRemoved || {}) && JSON.stringify(meta.syncConflicts || []) === JSON.stringify(remoto?.meta?.syncConflicts || []);
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,

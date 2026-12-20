@@ -4,6 +4,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
 
@@ -22,12 +23,13 @@ const requestPut = (port, name, data) => new Promise((resolve, reject) => {
     const uploaded = [];
     const transferEvents = [];
     let msgId = 1;
+    let slowUploads = false;
     const storage = {
       novoEnvio({ nome }) {
         const chunks = [];
         return {
-          escrever: async (b) => { chunks.push(Buffer.from(b)); },
-          concluir: async () => { uploaded.push(nome); return { msgId: msgId++, size: Buffer.concat(chunks).length }; },
+          escrever: async (b) => { if (slowUploads) await new Promise((resolve) => setTimeout(resolve, 15)); chunks.push(Buffer.from(b)); },
+          concluir: async () => { const data = Buffer.concat(chunks); uploaded.push({ name: nome, data }); return { msgId: msgId++, size: data.length }; },
           cancelar() {},
         };
       },
@@ -43,8 +45,26 @@ const requestPut = (port, name, data) => new Promise((resolve, reject) => {
     assert.ok([...server.active.values()].some((x) => x.type === 'enviando'));
     server.resumeUploads();
     assert.strictEqual(await pausedRequest, 201);
-    assert.deepStrictEqual(uploaded, ['paused.bin']);
+    assert.deepStrictEqual(uploaded.map((x) => x.name), ['paused.bin']);
+    assert.strictEqual(index.get('/paused.bin').sha256, crypto.createHash('sha256').update(uploaded[0].data).digest('hex'), 'stored checksum matches the uploaded bytes');
     assert.strictEqual(transferEvents.at(-1).success, true);
+
+    server.maxConcurrentUploads = 1;
+    slowUploads = true;
+    const firstQueuedTest = requestPut(port, 'queue-a.bin', Buffer.alloc(2 * 1024 * 1024, 3));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const secondQueuedTest = requestPut(port, 'queue-b.bin', Buffer.alloc(1024, 4)).catch(() => -1);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const queuedTask = [...server.active.values()].find((x) => x.type === 'queued' && x.name === 'queue-b.bin');
+    assert.ok(queuedTask, 'second upload waits in the queue');
+    assert.strictEqual(server._activeUploads, 1, 'queue enforces configured upload concurrency');
+    assert.strictEqual(server.cancelUpload(queuedTask.id), true, 'queued transfers can be cancelled');
+    assert.strictEqual(await secondQueuedTest, -1);
+    assert.strictEqual(await firstQueuedTest, 201);
+    assert.strictEqual(index.get('/queue-b.bin'), null);
+    assert.strictEqual(server._activeUploads, 0, 'upload slots are released after completion or cancellation');
+    slowUploads = false;
+    assert.strictEqual(await requestPut(port, 'queue-c.bin', Buffer.alloc(16, 5)), 201, 'queue remains usable after cancellation');
 
     server.pauseUploads();
     const cancelledRequest = requestPut(port, 'cancelled.bin', Buffer.alloc(256 * 1024, 2)).catch(() => -1);
@@ -58,6 +78,6 @@ const requestPut = (port, name, data) => new Promise((resolve, reject) => {
     assert.strictEqual(transferEvents.at(-1).cancelled, true);
 
     await server.close();
-    console.log('OK: active uploads can be paused, resumed and cancelled with completion events');
+    console.log('OK: uploads are queued with bounded concurrency, checksummed, and cancellable while queued or active');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error('FAILED:', e); process.exit(1); });

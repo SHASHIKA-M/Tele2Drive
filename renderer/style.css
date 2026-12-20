@@ -96,6 +96,7 @@ details summary { cursor: pointer; color: var(--azul); font-size: 13px; margin-b
 .aviso.atualizacao #txtAtualizacao { flex: 1; min-width: 220px; }
 .aviso.atualizacao button { padding: 6px 12px; font-size: 12px; }
 .log { background: var(--painel); border: 1px solid var(--borda); border-radius: 12px; padding: 14px; font: 12px Consolas, monospace; color: var(--suave); white-space: pre-wrap; min-height: 300px; max-height: 70vh; overflow: auto; margin: 0; }
+.diagnostics { background: var(--fundo); border: 1px solid var(--borda); border-radius: 9px; padding: 12px; color: var(--suave); font: 12px Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .toast { position: fixed; right: 20px; bottom: 44px; max-width: 420px; background: var(--painel2); border: 1px solid var(--azul); border-radius: 12px; padding: 12px 16px; box-shadow: 0 8px 30px #0008; }
 .toast.erro { border-color: var(--rosa); color: #ffc2d1; }
 
@@ -148,6 +149,7 @@ details summary { cursor: pointer; color: var(--azul); font-size: 13px; margin-b
 .overview-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
 .overview-grid > div > b { display:block; margin-bottom:6px; color:var(--azul); }
 .overview-list { display:flex; flex-direction:column; gap:5px; }
+.overview-more { align-self:flex-start; padding:4px 8px !important; font-size:12px !important; }
 .overview-row { display:flex; justify-content:space-between; gap:10px; color:var(--suave); font-size:12px; }
 .overview-row span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .file-results { max-height: 310px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }

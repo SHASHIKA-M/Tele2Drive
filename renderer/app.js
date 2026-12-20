@@ -22,6 +22,7 @@ const siText = {
   'No files found.': 'ගොනු හමු නොවීය.', 'No transfers right now.': 'දැනට මාරු කිරීම් නැත.',
   'Recycle Bin is empty.': 'ප්‍රතිචක්‍රීකරණ බඳුන හිස්ය.', 'Search your drive index or mark files as favorites.': 'ඩ්‍රයිව් එකේ සොයන්න හෝ ගොනු ප්‍රියතම ලෙස සලකුණු කරන්න.',
   'Storage overview': 'ගබඩා සාරාංශය', 'Largest files': 'විශාලතම ගොනු', 'Recently added or changed': 'අලුතින් එක් කළ හෝ වෙනස් කළ ගොනු',
+  'See more...': 'තවත් බලන්න...', 'Show less': 'අඩුවෙන් පෙන්වන්න',
   'files': 'ගොනු', 'folders': 'ෆෝල්ඩර', 'on Telegram': 'Telegram හි', 'mode': 'මාදිලිය',
   'Direct upload (recommended)': 'කෙළින්ම උඩුගත කිරීම (නිර්දේශිත)', 'With disk cache': 'ඩිස්ක් හැඹිලිය සමඟ',
   'How copies go to Telegram': 'ගොනු Telegram වෙත පිටපත් වන ආකාරය', 'Read cache (icons and thumbnails)': 'කියවීමේ හැඹිලිය (අයිකන සහ පෙරදසුන්)',
@@ -35,7 +36,7 @@ const siText = {
   'When': 'කවදාද', 'Interval': 'කාල පරතරය', 'Every day at a time': 'සෑම දිනකම නියමිත වේලාවක',
   'At an interval': 'කාල පරතරයකින්', 'Skip files larger than': 'මෙයට වඩා විශාල ගොනු මඟහරින්න',
   'No size limit': 'ප්‍රමාණ සීමාවක් නැත', 'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
-  'No files yet.': 'තවම ගොනු නැත.', 'Uploading': 'උඩුගත වෙමින්', 'Downloading': 'බාගත වෙමින්', 'Paused': 'විරාම කර ඇත',
+  'No files yet.': 'තවම ගොනු නැත.', 'Uploading': 'උඩුගත වෙමින්', 'Downloading': 'බාගත වෙමින්', 'Queued': 'පෝලිමේ', 'Paused': 'විරාම කර ඇත',
   'Disconnected': 'විසන්ධි වී ඇත', 'Ready to mount': 'සම්බන්ධ කිරීමට සූදානම්', 'Open in Explorer': 'Explorer හි විවෘත කරන්න',
   'Mount drive': 'ඩ්‍රයිව් සම්බන්ධ කරන්න', 'Unmount': 'විසන්ධි කරන්න', 'Letter': 'අකුර', 'Open': 'විවෘත කරන්න'
 
@@ -93,6 +94,43 @@ function mostrar(id) {
   for (const s of document.querySelectorAll('.tela')) s.classList.toggle('oculto', s.id !== id);
 }
 
+function renderRecovery(s) {
+  const d = s.diagnostics || {};
+  const lines = [
+    `Version: ${d.version || '—'}`, `Telegram: ${d.connection || '—'} · API key: ${d.apiKeySource || '—'}`,
+    `Drive: ${d.mounted || 'No'} · WinFsp: ${d.winfsp ? 'installed' : 'missing'} · rclone: ${d.rclone ? 'available' : 'missing'}`,
+    `Encryption: ${d.encryptionEnabled ? (d.encryptionUnlocked ? 'on / unlocked' : 'on / locked') : 'off'}`,
+    `Index: ${d.files || 0} file(s), ${fmt(d.bytes || 0)} · checksums: ${d.integrityCoverage?.verified || 0} verified / ${d.integrityCoverage?.legacy || 0} older files without checksum`,
+    `Sync conflicts preserved: ${(s.syncConflicts || []).length} · active uploads: ${d.transfers?.active || 0} · queued uploads: ${d.transfers?.queued || 0}`,
+    `Last sync: ${d.lastSync ? quando(d.lastSync) : 'never'}`,
+  ];
+  $('diagnostics').textContent = lines.join('\n');
+  const check = s.integrityCheck;
+  $('btVerifyIntegrity').disabled = !!check && !check.finishedAt;
+  $('integrityStatus').textContent = !check ? 'No integrity check has been run in this session.'
+    : check.finishedAt ? `Finished: ${check.verified} verified · ${check.legacy} older/unverifiable · ${check.missing} missing · ${check.mismatched} mismatch · ${check.errors} error(s).`
+      : `Checking ${check.checked}/${check.total}: ${check.currentPath || 'starting…'}`;
+  const issues = $('integrityIssues');
+  issues.replaceChildren();
+  for (const issue of (check?.issues || [])) {
+    const row = document.createElement('div'); row.className = 'overview-row';
+    row.textContent = `${issue.path} — ${issue.status}`;
+    issues.appendChild(row);
+  }
+  if (check?.issues?.length >= 1000) {
+    const more = document.createElement('p'); more.className = 'dica'; more.textContent = 'Showing the first 1,000 integrity issues.'; issues.appendChild(more);
+  }
+  const list = $('syncConflicts');
+  const conflicts = s.syncConflicts || [];
+  list.replaceChildren();
+  if (!conflicts.length) list.innerHTML = '<p class="vazio">No conflicting edits found.</p>';
+  else for (const c of conflicts) {
+    const row = document.createElement('div'); row.className = 'overview-row';
+    row.textContent = `${c.original} → preserved copy: ${c.copy}`;
+    list.appendChild(row);
+  }
+}
+
 let libraryTimer = null;
 async function searchLibrary() {
   const r = await chamar(null, 'searchFiles', { query: $('driveSearch').value, favoritesOnly: $('favoritesOnly').checked });
@@ -129,14 +167,25 @@ function renderTrash(items = []) {
   }
 }
 
-function renderOverview(id, items) {
+let recentOverviewExpanded = false;
+function renderOverview(id, items, collapsedLimit = Infinity) {
   const el = $(id); el.innerHTML = '';
   if (!items || !items.length) { el.textContent = 'No files yet.'; return; }
-  for (const f of items) {
+  const expandable = Number.isFinite(collapsedLimit) && items.length > collapsedLimit;
+  const visible = expandable && id === 'recentFiles' && !recentOverviewExpanded ? items.slice(0, collapsedLimit) : items;
+  for (const f of visible) {
     const row = document.createElement('div'); row.className = 'overview-row';
     const p = document.createElement('span'); p.textContent = f.path;
     const size = document.createElement('span'); size.textContent = fmt(f.size);
     row.append(p, size); el.appendChild(row);
+  }
+  if (expandable) {
+    const more = document.createElement('button');
+    more.className = 'sec overview-more';
+    more.textContent = recentOverviewExpanded ? 'Show less' : 'See more...';
+    more.setAttribute('aria-expanded', String(recentOverviewExpanded));
+    more.onclick = () => { recentOverviewExpanded = !recentOverviewExpanded; renderOverview(id, items, collapsedLimit); };
+    el.appendChild(more);
   }
 }
 
@@ -145,6 +194,7 @@ function render(s) {
   document.body.classList.toggle('light', s.theme === 'light');
   setLanguage(s.language || 'en');
   renderTrash(s.recycleBin || []);
+  renderRecovery(s);
   const logado = s.status === 'conectado' || s.status === 'montado';
   if (s.versao) $('versaoApp').textContent = 'v' + s.versao;
   // The header carries navigation only after sign-in. Before that the window has a single job —
@@ -211,7 +261,7 @@ function render(s) {
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Full' : 'Native') : '—';
   renderOverview('largestFiles', s.largestFiles);
-  renderOverview('recentFiles', s.recentFiles);
+  renderOverview('recentFiles', s.recentFiles, 1);
   $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
@@ -223,7 +273,7 @@ function render(s) {
   renderChave(s.apiKey);
 
   const at = $('atividade');
-  $('btPauseUploads').classList.toggle('oculto', !s.activity.some((a) => a.type === 'enviando') || s.uploadsPaused);
+  $('btPauseUploads').classList.toggle('oculto', !s.activity.some((a) => ['enviando', 'queued'].includes(a.type)) || s.uploadsPaused);
   $('btResumeUploads').classList.toggle('oculto', !s.uploadsPaused);
   if (!s.activity.length) at.innerHTML = '<p class="vazio">No transfers right now.</p>';
   else {
@@ -233,10 +283,10 @@ function render(s) {
       const el = document.createElement('div');
       el.className = 'item';
       el.innerHTML = '<span class="tipo"></span><span class="nome"></span><span></span>';
-      el.children[0].textContent = a.type === 'enviando' ? (s.uploadsPaused ? 'Paused' : 'Uploading') : 'Downloading';
+      el.children[0].textContent = a.type === 'queued' ? 'Queued' : a.type === 'enviando' ? (s.uploadsPaused ? 'Paused' : 'Uploading') : 'Downloading';
       el.children[1].textContent = a.name;
       el.children[2].textContent = a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done);
-      if (a.type === 'enviando') {
+      if (a.type === 'enviando' || a.type === 'queued') {
         const cancel = document.createElement('button'); cancel.className = 'sec cancel-transfer'; cancel.textContent = 'Cancel';
         cancel.onclick = async (e) => { if (await chamar(e.currentTarget, 'cancelUpload', a.id)) toast('Upload cancelled.'); };
         el.appendChild(cancel);
@@ -447,6 +497,18 @@ $('btCifraTrocar').onclick = async () => {
   if (await chamar($('btCifraTrocar'), 'cifraTrocar', $('cifraAtual').value, $('cifraNova1').value)) { limpaSenhas(); toast('Password changed.'); }
 };
 $('btBackup').onclick = async () => { if (await chamar($('btBackup'), 'backup')) toast('Index saved to the channel.'); };
+$('btExportIndex').onclick = async () => { if (await chamar($('btExportIndex'), 'exportIndexBackup')) toast('Index backup exported. It contains metadata, not file contents.'); };
+$('btImportIndex').onclick = async () => {
+  if (!confirm('Merge the selected index backup with this drive? Existing entries are kept; conflicting versions are preserved as copies.')) return;
+  const r = await chamar($('btImportIndex'), 'importIndexBackup');
+  if (r) toast(`Backup merged. ${r.conflicts} preserved sync conflict(s).`);
+};
+$('btExportDiagnostics').onclick = async () => { if (await chamar($('btExportDiagnostics'), 'exportDiagnostics')) toast('Private-safe diagnostics exported.'); };
+$('btVerifyIntegrity').onclick = async () => {
+  if (!confirm('This downloads every checksummed file from Telegram to verify it and may use substantial bandwidth. Continue?')) return;
+  const r = await chamar($('btVerifyIntegrity'), 'verifyIntegrity');
+  if (r) toast(`Integrity check done: ${r.verified} verified, ${r.missing + r.mismatched + r.errors} issue(s).`);
+};
 $('btDados').onclick = () => api.abrirDados();
 $('btLimparPrevias').onclick = async () => { if (await chamar($('btLimparPrevias'), 'limparPrevias')) toast('Read cache cleared.'); };
 $('btSair').onclick = async () => {
@@ -580,13 +642,14 @@ api.aoMudarEstado(render);
 chamar(null, 'estado').then((s) => s && render(s));
 
 // --- newer version banner --------------------------------------------------------------------
-// The main process asks GitHub at most once a day and answers with { disponivel, versao, url }.
-// Nothing is downloaded automatically: the user gets a link to the release page.
+// The main process asks GitHub at most once an hour and offers the matching installer/portable asset.
 function mostrarAtualizacao(r) {
   const caixa = $('avisoAtualizacao');
-  if (!caixa || !r || !r.disponivel) return;
+  if (!caixa) return;
+  if (!r || !r.disponivel) { caixa.classList.add('oculto'); return; }
   caixa.dataset.versao = r.versao;
-  $('txtAtualizacao').textContent = `Version ${r.versao} is available — you have ${r.atual}.`;
+  $('txtAtualizacao').textContent = `Version ${r.versao} is available — you have ${r.atual}. ${r.assetName ? `${r.assetName} is ready to download.` : 'Open the release page to see available files.'}`;
+  $('btBaixarAtualizacao').textContent = r.assetName ? 'Download update' : 'Release page';
   caixa.classList.remove('oculto');
 }
 async function checarAtualizacao(forcar = false, botao = null) {
@@ -596,7 +659,10 @@ async function checarAtualizacao(forcar = false, botao = null) {
   if (forcar && !r.disponivel) toast(`You are on the latest version (v${r.atual}).`);
 }
 $('btChecarAtualizacao').onclick = () => checarAtualizacao(true, $('btChecarAtualizacao'));
-$('btBaixarAtualizacao').onclick = () => chamar($('btBaixarAtualizacao'), 'abrirAtualizacao');
+$('btBaixarAtualizacao').onclick = async () => {
+  const r = await chamar($('btBaixarAtualizacao'), 'abrirAtualizacao');
+  if (r) toast(r.downloaded ? `${r.name} download opened in your browser.` : 'Opening the project release page.');
+};
 $('btIgnorarAtualizacao').onclick = async () => {
   const caixa = $('avisoAtualizacao');
   const versao = caixa.dataset.versao;

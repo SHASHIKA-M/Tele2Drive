@@ -88,7 +88,27 @@ const tg = {
   assert.ok(idx2.get('/P/local.txt'), 'pasta recriada para o arquivo novo');
   const r2 = mesclarIndices(remoto, remoto, remoto);
   assert.strictEqual(r2.igualAoRemoto, true);
-  console.log('OK: mesclagem entre computadores');
+
+  // Concurrent edits to the same file preserve both versions under a stable conflict name.
+  const common = mk([f('/same.txt', 20, 10)]);
+  const editLocal = mk([f('/same.txt', 21, 20)]);
+  const editRemote = mk([f('/same.txt', 22, 30)]);
+  const conflict = mesclarIndices(common, editLocal, editRemote);
+  const conflictNodes = conflict.json.nodes.filter((n) => n.type === 'file');
+  assert.strictEqual(conflictNodes.length, 2, 'both concurrent versions remain addressable');
+  assert.strictEqual(conflictNodes.find((n) => n.path === '/same.txt').parts[0].msgId, 22, 'newer version remains at original path');
+  const conflictCopy = conflictNodes.find((n) => n.path !== '/same.txt');
+  assert.match(conflictCopy.path, /sync conflict [a-f0-9]{8}/);
+  assert.strictEqual(conflictCopy.parts[0].msgId, 21, 'other computer version is kept');
+  assert.strictEqual(conflict.json.meta.syncConflicts.length, 1);
+  const stableConflict = mesclarIndices(conflict.json, conflict.json, conflict.json);
+  assert.strictEqual(stableConflict.igualAoRemoto, true, 're-merging a conflict is stable');
+  const tieLocal = mk([f('/tie.txt', 31, 40)]);
+  const tieRemote = mk([f('/tie.txt', 32, 40)]);
+  const tieA = mesclarIndices(mk([f('/tie.txt', 30, 10)]), tieLocal, tieRemote).json.nodes.filter((n) => n.type === 'file').map((n) => [n.path, n.parts[0].msgId]).sort();
+  const tieB = mesclarIndices(mk([f('/tie.txt', 30, 10)]), tieRemote, tieLocal).json.nodes.filter((n) => n.type === 'file').map((n) => [n.path, n.parts[0].msgId]).sort();
+  assert.deepStrictEqual(tieA, tieB, 'equal-timestamp conflict resolution is deterministic on both PCs');
+  console.log('OK: mesclagem entre computadores preserves concurrent edits');
 
   // tombstones: delete survives merge even when base is missing/stale, unless re-created later
   const ti = new IndexStore(path.join(tmp, 'tomb.json'));

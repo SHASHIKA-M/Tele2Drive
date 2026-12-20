@@ -68,6 +68,29 @@ ok('avaliar: offers only newer versions, honours "skip this version", rebuilds a
   const semUrl = await A.buscarRelease({ fetchJson: async () => ({ tag_name: 'v0.11.0' }) });
   assert.strictEqual(semUrl.url, A.URL_PREFIXO + 'v0.11.0', 'falls back to the release tag url');
 
+  const assets = await A.buscarRelease({ fetchJson: async () => ({
+    tag_name: 'v0.12.0', html_url: A.URL_PREFIXO + 'v0.12.0',
+    assets: [
+      { name: 'Tele2Drive-Public-Setup.exe', browser_download_url: `https://github.com/${A.REPO}/releases/download/v0.12.0/Tele2Drive-Public-Setup.exe` },
+      { name: 'Tele2Drive-Public-Portable.exe', browser_download_url: `https://github.com/${A.REPO}/releases/download/v0.12.0/Tele2Drive-Public-Portable.exe` },
+      { name: 'bad.exe', browser_download_url: 'https://evil.example/bad.exe' },
+    ],
+  }) });
+  assert.strictEqual(assets.setup.name, 'Tele2Drive-Public-Setup.exe');
+  assert.strictEqual(A.avaliar({ atual: '0.11.0', cache: assets }).downloadUrl, assets.setup.url);
+  assert.strictEqual(A.avaliar({ atual: '0.11.0', cache: assets, portable: true }).assetName, 'Tele2Drive-Public-Portable.exe');
+  assert.strictEqual(A.avaliar({ atual: '0.11.0', cache: assets, portable: true }).downloadUrl, assets.portable.url);
+
+  let fallbackCalls = 0;
+  const fallback = await A.buscarRelease({ fetchJson: async (url) => {
+    fallbackCalls++;
+    if (url === A.API_URL) throw new Error('HTTP 404');
+    assert.strictEqual(url, A.API_RELEASES_URL);
+    return [{ tag_name: 'v0.10.0', draft: false, prerelease: false }, { tag_name: 'v0.12.0', draft: false, prerelease: false }];
+  } });
+  assert.strictEqual(fallback.tag, 'v0.12.0', '404 from /latest falls back to newest published release');
+  assert.strictEqual(fallbackCalls, 2);
+
   for (const [nome, resposta] of [
     ['draft', { tag_name: 'v0.11.0', draft: true }],
     ['prerelease', { tag_name: 'v0.11.0', prerelease: true }],

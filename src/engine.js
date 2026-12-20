@@ -57,6 +57,8 @@ class Engine {
     this.status = this.config.session && this._api() ? 'reconectando' : 'desconectado';
     this._backupTimer = null;
     this._backingUp = false;
+    this._integrityCheck = null;
+    this._integrityBusy = false;
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
     this.pastas = new Pastas(this);
   }
@@ -112,6 +114,9 @@ class Engine {
       activity: this._atividadeVisivel(),
       uploadsPaused: !!(this.server && this.server.uploadsPaused),
       recycleBin: recycleBin.list(this.index),
+      syncConflicts: this.index.meta.syncConflicts || [],
+      integrityCheck: this._integrityCheck,
+      diagnostics: this.diagnostics(),
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
       sync: this._syncInfo(),
@@ -684,6 +689,91 @@ class Engine {
   pauseUploads() { if (!this.server) throw new Error('Sign in and mount the drive first.'); return this.server.pauseUploads(); }
   resumeUploads() { if (!this.server) throw new Error('Sign in and mount the drive first.'); return this.server.resumeUploads(); }
   cancelUpload(id) { if (!this.server || !this.server.cancelUpload(id)) throw new Error('That upload is no longer active.'); return true; }
+
+  diagnostics() {
+    const files = [...this.index.nodes.values()].filter((n) => n.type === 'file');
+    const transfers = this.server ? [...this.server.active.values()] : [];
+    return {
+      version: require('../package.json').version,
+      connection: this.status,
+      hasSavedSession: !!this.config.session,
+      apiKeySource: this.apiKeySource().source,
+      mounted: this.mounter.letter ? `${this.mounter.letter}: (${this.mounter.mode})` : 'No',
+      winfsp: winfspInstalled(),
+      rclone: this.mounter.hasRclone(),
+      encryptionEnabled: !!this.config.cifrar,
+      encryptionUnlocked: !!(this.tg && this.tg.chave),
+      files: files.length,
+      bytes: this.index.stats().bytes,
+      integrityCoverage: { verified: files.filter((n) => /^[a-f0-9]{64}$/i.test(n.sha256 || '')).length, legacy: files.filter((n) => !/^[a-f0-9]{64}$/i.test(n.sha256 || '')).length },
+      syncConflicts: (this.index.meta.syncConflicts || []).length,
+      lastSync: this.index.meta.sync?.ultimo || null,
+      transfers: { active: transfers.filter((x) => x.type === 'enviando').length, queued: transfers.filter((x) => x.type === 'queued').length },
+      integrityCheck: this._integrityCheck,
+      recentLog: this.logLines.slice(-30),
+    };
+  }
+
+  async verifyIntegrity() {
+    if (!this.tg) throw new Error('Sign in to Telegram first.');
+    if (this._integrityBusy) throw new Error('An integrity check is already running.');
+    this._integrityBusy = true;
+    const files = [...this.index.nodes.values()].filter((n) => n.type === 'file');
+    const report = { startedAt: Date.now(), total: files.length, checked: 0, verified: 0, legacy: 0, missing: 0, mismatched: 0, errors: 0, issues: [], currentPath: '' };
+    this._integrityCheck = report;
+    this._emit();
+    try {
+      for (const node of files) {
+        report.currentPath = node.path;
+        if (!/^[a-f0-9]{64}$/i.test(node.sha256 || '')) { report.legacy++; report.checked++; this._emit(); continue; }
+        const hash = crypto.createHash('sha256');
+        let size = 0;
+        try {
+          for (const part of node.parts || []) {
+            if (!Number.isFinite(part.size) || part.size < 0) throw new Error('Invalid part size in index.');
+            for await (const chunk of this.tg.readRange(part, 0, part.size - 1)) { hash.update(chunk); size += chunk.length; }
+          }
+          if (size !== Number(node.size)) { report.mismatched++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'size mismatch' }); }
+          else if (hash.digest('hex') !== node.sha256.toLowerCase()) { report.mismatched++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'checksum mismatch' }); }
+          else report.verified++;
+        } catch (e) {
+          if (/MESSAGE_ID_INVALID|MESSAGE_EMPTY|not found|deleted/i.test(e.errorMessage || e.message || '')) { report.missing++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'missing from Telegram' }); }
+          else { report.errors++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'read error' }); this.log(`Integrity check error for ${node.path}:`, e.message); }
+        }
+        report.checked++;
+        this._emit();
+      }
+      report.finishedAt = Date.now();
+      this.log(`Integrity check complete: ${report.verified} verified, ${report.legacy} legacy/unverifiable, ${report.missing} missing, ${report.mismatched} mismatch, ${report.errors} error(s).`);
+      return { ...report };
+    } finally {
+      this._integrityBusy = false;
+      report.currentPath = '';
+      this._emit();
+    }
+  }
+
+  importIndexBackup(data) {
+    if (!data || data.app !== 'xerife-teledisco' || data.version !== 1 || !Array.isArray(data.nodes)) throw new Error('This is not a supported Tele2Drive index backup.');
+    if (data.nodes.length > 250000) throw new Error('Index backup is too large to import safely.');
+    for (const node of data.nodes) {
+      if (!node || typeof node.path !== 'string' || !node.path.startsWith('/') || node.path.includes('\0') || node.path.split(/[\\/]/).includes('..') || norm(node.path) !== node.path || (node.path === '/' && node.type !== 'dir') || !['file', 'dir'].includes(node.type)) throw new Error('Index backup contains an invalid entry.');
+      if (node.type === 'file') {
+        if (!Array.isArray(node.parts) || !Number.isFinite(Number(node.size)) || Number(node.size) < 0) throw new Error(`Invalid file entry in index backup: ${node.path}`);
+        if (node.parts.some((part) => !part || !Number.isInteger(part.msgId) || part.msgId < 1 || !Number.isFinite(Number(part.size)) || Number(part.size) < 0)) throw new Error(`Invalid Telegram part in index backup: ${node.path}`);
+      }
+    }
+    const before = this.index.stats().files;
+    const { json } = mesclarIndices(null, this.index.toJSON(), data);
+    this.index.fromJSON(json);
+    this.index.saveNow();
+    this._gravarBase(json);
+    this.index.changed();
+    const added = this.index.stats().files - before;
+    this.log(`Merged local index backup: ${added} net file(s) added; conflicting versions are preserved under conflict filenames.`);
+    this._emit();
+    return { files: this.index.stats().files, added, conflicts: (this.index.meta.syncConflicts || []).length };
+  }
 
   searchFiles({ query = '', favoritesOnly = false } = {}) {
     const q = String(query || '').trim().toLocaleLowerCase();
