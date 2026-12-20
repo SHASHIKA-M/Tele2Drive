@@ -19,7 +19,7 @@
 > **This is an unofficial English fork.** Tele2Drive is a modified copy of
 > [Xerife TeleDisco](https://github.com/XerifeTech-code/xerife-teledisco) by **Xerife Tech**,
 > translated to English and rebranded. All credit for the original program goes to Xerife Tech.
-> This fork is not affiliated with Xerife Tech or with Telegram.
+> This fork is not affiliated with  KINETIX-LAB or with Telegram.
 
 > [!WARNING]
 > **Beta: test it with files you can afford to lose.** The program may still have bugs nobody has
@@ -277,12 +277,7 @@ drive's files itself, and a synchronous call freezes everything. Use `fs.promise
 
 ## License and credits
 
-Free to use personally and at work; see [LICENSE](LICENSE) (English) and the original
-[LICENCA.txt](LICENCA.txt) (Portuguese, authoritative). Not affiliated with Telegram.
-
-Original program **Xerife TeleDisco** © 2026 **Xerife Tech** ·
-[youtube.com/@xerifetech](https://www.youtube.com/@xerifetech) ·
-[github.com/XerifeTech-code/xerife-teledisco](https://github.com/XerifeTech-code/xerife-teledisco)
+Free to use personally and at work; see [LICENSE](LICENSE) (English) ( authoritative). Not affiliated with Telegram.
 
 Modified by **SHASHIKA-M** · Based on **KINETIX-LAB**.
 
