@@ -61,15 +61,25 @@ jobs:
       - name: Build public installer + portable app
         shell: pwsh
         run: |
-          npm run dist:public 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'build.log')
+          $log = Join-Path $env:RUNNER_TEMP 'build.log'
+          node build/limpar-dist.js 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw 'Could not clean old build outputs.' }
+
+          # CI auto-detection otherwise tries to publish via GitHub and fails without GH_TOKEN.
+          npx electron-builder --win nsis portable --config build/public.config.js --publish never 2>&1 | Tee-Object -FilePath $log -Append
           if ($LASTEXITCODE -ne 0) {
-            $tail = (Get-Content (Join-Path $env:RUNNER_TEMP 'build.log') -Tail 30) -join "`n"
+            $tail = (Get-Content $log -Tail 40) -join "`n"
             Add-Content $env:GITHUB_STEP_SUMMARY "## Build failed`n$tail"
-            $line = (Get-Content (Join-Path $env:RUNNER_TEMP 'build.log') | Select-String -Pattern 'ERR!|Error:|error |failed|FAILED' | Select-Object -Last 1).Line
-            if (-not $line) { $line = 'npm run dist:public exited non-zero; see the step summary.' }
+            $line = (Get-Content $log | Select-String -Pattern 'ERR!|Error:|error |failed|FAILED|GitHub Personal Access Token' | Select-Object -Last 1).Line
+            if (-not $line) { $line = 'electron-builder exited non-zero; see the step summary.' }
             Write-Output "::error title=Windows build failed::$($line -replace '%','%25')"
             exit 1
           }
+
+          node build/limpar-dist.js 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) { throw 'Could not clean build outputs after packaging.' }
+          node build/limpar.js 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) { throw 'Could not clean build staging files.' }
 
       - name: Prepare stable release download names and checksums
         shell: pwsh
