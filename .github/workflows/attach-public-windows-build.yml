@@ -34,9 +34,12 @@ jobs:
           $expected = ($line -split '\s+')[0].ToLowerInvariant()
           $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw 'rclone archive checksum mismatch.' }
-          Expand-Archive $zip (Join-Path $temp 'rclone') -Force
+          $rcloneDir = Join-Path $temp 'rclone'
+          Expand-Archive $zip $rcloneDir -Force
+          $rcloneExe = Get-ChildItem -Path $rcloneDir -Filter rclone.exe -File -Recurse | Select-Object -First 1
+          if (-not $rcloneExe) { throw 'rclone.exe was not found in the downloaded archive.' }
           New-Item -ItemType Directory -Force vendor | Out-Null
-          Copy-Item (Join-Path $temp 'rclone/rclone.exe') vendor/rclone.exe -Force
+          Copy-Item $rcloneExe.FullName vendor/rclone.exe -Force
 
           $winfsp = Join-Path $temp 'winfsp-2.2.26323.msi'
           Invoke-WebRequest -Uri 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $winfsp
