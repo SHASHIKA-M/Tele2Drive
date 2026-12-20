@@ -45,10 +45,31 @@ jobs:
           Invoke-WebRequest -Uri 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $winfsp
           Copy-Item $winfsp vendor/winfsp.msi -Force
 
-      - name: Install dependencies and build public installer + portable app
+      - name: Install dependencies
+        shell: pwsh
         run: |
-          npm ci
-          npm run dist:public
+          npm ci --no-audit --no-fund 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'npm-ci.log')
+          if ($LASTEXITCODE -ne 0) {
+            $tail = (Get-Content (Join-Path $env:RUNNER_TEMP 'npm-ci.log') -Tail 30) -join "`n"
+            Add-Content $env:GITHUB_STEP_SUMMARY "## npm ci failed`n$tail"
+            $line = (Get-Content (Join-Path $env:RUNNER_TEMP 'npm-ci.log') | Select-String -Pattern 'ERR!|Error:|error ' | Select-Object -Last 1).Line
+            if (-not $line) { $line = 'npm ci exited non-zero; see the step summary.' }
+            Write-Output "::error title=npm ci failed::$($line -replace '%','%25')"
+            exit 1
+          }
+
+      - name: Build public installer + portable app
+        shell: pwsh
+        run: |
+          npm run dist:public 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'build.log')
+          if ($LASTEXITCODE -ne 0) {
+            $tail = (Get-Content (Join-Path $env:RUNNER_TEMP 'build.log') -Tail 30) -join "`n"
+            Add-Content $env:GITHUB_STEP_SUMMARY "## Build failed`n$tail"
+            $line = (Get-Content (Join-Path $env:RUNNER_TEMP 'build.log') | Select-String -Pattern 'ERR!|Error:|error |failed|FAILED' | Select-Object -Last 1).Line
+            if (-not $line) { $line = 'npm run dist:public exited non-zero; see the step summary.' }
+            Write-Output "::error title=Windows build failed::$($line -replace '%','%25')"
+            exit 1
+          }
 
       - name: Prepare stable release download names and checksums
         shell: pwsh
