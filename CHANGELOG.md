@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.5 beta
+
+- Updated Windows copyright metadata and generated release notes to SHASHIKA-M · Based on KINETIX-LAB.
+
 ## 0.13.4 beta
 
 - Replaced the app and Windows executable icon with the new premium Tele2Drive drive/upload mark.

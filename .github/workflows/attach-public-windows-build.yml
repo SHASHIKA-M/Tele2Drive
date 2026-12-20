@@ -6,7 +6,7 @@ on:
       tag:
         description: Existing release tag to build and attach assets to
         required: true
-        default: v0.13.4
+        default: v0.13.5
         type: string
 
 permissions:
@@ -131,6 +131,7 @@ jobs:
           - Refreshed the Drive screen with a responsive premium dashboard and one-item initial file lists with See more controls.
           - Updated app and README branding to SHASHIKA-M · Based on KINETIX-LAB; license notices remain intact.
           - Replaced the app and Windows executable icon with the premium Tele2Drive drive/upload mark.
+          - Updated Windows copyright metadata and publish-script release text to SHASHIKA-M · Based on KINETIX-LAB.
 
           **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).
           Verify with `SHA256SUMS.txt`. These public builds require the user to enter their own Telegram API key.
