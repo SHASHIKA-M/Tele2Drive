@@ -60,7 +60,7 @@ function caminhoLivre(index, p) {
  * Importa os arquivos novos das conversas marcadas.
  * @param tg TelegramStorage   @param index IndexStore   @param conversas lista de meta.sync.chats marcadas
  */
-async function importarConversas(tg, index, conversas, { log, progresso, cancelado } = {}) {
+async function importarConversas(tg, index, conversas, { log, progresso, cancelado, filter } = {}) {
   const conhecidas = new Set();
   for (const n of index.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) { const k = chaveDaParte(pt); if (k) conhecidas.add(k); }
   let total = 0;
@@ -75,7 +75,11 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
       vistos++;
       maior = Math.max(maior, msg.id);
       if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
-      const dir = `${pasta}/${categoria(info.name, info.mime)}`;
+      const cat = categoria(info.name, info.mime);
+      if (Array.isArray(filter?.categories) && !filter.categories.includes(cat)) continue;
+      const maxBytes = Math.max(0, Number(filter?.maxSizeMB) || 0) * 1024 * 1024;
+      if (maxBytes > 0 && Number(info.size || 0) > maxBytes) continue;
+      const dir = `${pasta}/${cat}`;
       index.mkdirp(dir, true);
       const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'file_' + msg.id)}`);
       const mtime = (msg.date || 0) * 1000 || Date.now();
@@ -132,6 +136,19 @@ function mesclarMeta(base, local, remoto) {
     chats[k] = esc;
   }
   out.sync = { ...(remoto?.sync || {}), ...(local?.sync || {}), chats };
+  // Recycle Bin entries merge across computers; explicit removal markers prevent restored/emptied
+  // entries from reappearing when an older index arrives from another PC.
+  const removed = { ...(remoto?.recycleBinRemoved || {}) };
+  for (const [id, at] of Object.entries(local?.recycleBinRemoved || {})) removed[id] = Math.max(removed[id] || 0, at || 0);
+  const trash = new Map();
+  for (const item of [...(remoto?.recycleBin || []), ...(local?.recycleBin || [])]) {
+    const old = trash.get(item.id);
+    if (!old || (item.deletedAt || 0) > (old.deletedAt || 0)) trash.set(item.id, item);
+  }
+  out.recycleBin = [...trash.values()].filter((item) => (removed[item.id] || 0) < (item.deletedAt || 0));
+  if (!out.recycleBin.length) delete out.recycleBin;
+  if (Object.keys(removed).length) out.recycleBinRemoved = removed;
+  else delete out.recycleBinRemoved;
   // chave de criptografia: vale a mais nova (troca de senha feita em outro PC)
   if (local?.cifra || remoto?.cifra) out.cifra = (local?.cifra?.at || 0) >= (remoto?.cifra?.at || 0) ? (local?.cifra || remoto.cifra) : remoto.cifra;
   // pastas = canais: junta por canal (a mais recente vence; lastId = maior)
@@ -185,7 +202,7 @@ function mesclarIndices(base, local, remoto) {
   else delete meta.tombstones;
   const nodes = [...out.values()];
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {});
+  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {}) && JSON.stringify(meta.recycleBin || []) === JSON.stringify(remoto?.meta?.recycleBin || []) && JSON.stringify(meta.recycleBinRemoved || {}) === JSON.stringify(remoto?.meta?.recycleBinRemoved || {});
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,

@@ -11,12 +11,15 @@ const crypto = require('crypto');
 const LIMITE_PADRAO = 1024 * 1024 * 1024; // 1 GB
 
 class Previas {
-  constructor(dir, limite) {
+  constructor(dir, limite, maxAgeDays = 0) {
     this.dir = dir;
     this.limite = limite || LIMITE_PADRAO;
+    this.maxAgeDays = Math.max(0, Number(maxAgeDays) || 0);
     this.total = 0;
     this.itens = new Map(); // nome -> {tam, uso}
     this.pronto = this._carregar();
+    this._ageTimer = setInterval(() => { if (this.maxAgeDays > 0) this._removeExpired().catch(() => {}); }, 6 * 3600 * 1000);
+    if (this._ageTimer.unref) this._ageTimer.unref();
   }
 
   async _carregar() {
@@ -25,7 +28,12 @@ class Previas {
       for (const nome of await fsp.readdir(this.dir)) {
         if (!nome.endsWith('.bin')) { fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {}); continue; }
         try {
-          const st = await fsp.stat(path.join(this.dir, nome));
+          const arquivo = path.join(this.dir, nome);
+          const st = await fsp.stat(arquivo);
+          if (this.maxAgeDays > 0 && Date.now() - st.mtimeMs > this.maxAgeDays * 86400000) {
+            await fsp.rm(arquivo, { force: true });
+            continue;
+          }
           this.itens.set(nome, { tam: st.size, uso: st.mtimeMs });
           this.total += st.size;
         } catch {}
@@ -71,11 +79,31 @@ class Previas {
     }
   }
 
+  async setMaxAgeDays(days) {
+    await this.pronto;
+    this.maxAgeDays = Math.max(0, Number(days) || 0);
+    return this._removeExpired();
+  }
+
+  async _removeExpired() {
+    if (!this.maxAgeDays) return;
+    const before = Date.now() - this.maxAgeDays * 86400000;
+    for (const [nome, it] of [...this.itens]) {
+      if (it.uso < before) {
+        this.itens.delete(nome);
+        this.total -= it.tam;
+        await fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {});
+      }
+    }
+  }
+
   async limpar() {
     await this.pronto;
     for (const nome of this.itens.keys()) await fsp.rm(path.join(this.dir, nome), { force: true }).catch(() => {});
     this.itens.clear(); this.total = 0;
   }
+
+  close() { clearInterval(this._ageTimer); }
 
   info() { return { arquivos: this.itens.size, bytes: this.total, limite: this.limite }; }
 }

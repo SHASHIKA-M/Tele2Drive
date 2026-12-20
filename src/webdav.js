@@ -38,7 +38,9 @@ class DriveServer {
     this.server = null;
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
-    this.active = new Map(); // id -> {type, name, done, total}
+    this.active = new Map(); // id -> {type, name, done, total, req}
+    this.uploadsPaused = false;
+    this._pauseWaiters = new Set();
   }
 
   listen(port = 0) {
@@ -62,14 +64,40 @@ class DriveServer {
     res.end(String(e.message || e));
   }
 
-  _track(type, name, total) {
+  _track(type, name, total, req) {
     const id = crypto.randomBytes(4).toString('hex');
-    const t = { id, type, name, done: 0, total, started: Date.now() };
+    const t = { id, type, name, done: 0, total, started: Date.now(), req };
     this.active.set(id, t);
     this.onActivity();
     return t;
   }
   _untrack(t) { this.active.delete(t.id); this.onActivity(); }
+
+  pauseUploads() { this.uploadsPaused = true; this.onActivity(); return true; }
+  resumeUploads() {
+    this.uploadsPaused = false;
+    for (const wake of [...this._pauseWaiters]) wake();
+    this.onActivity();
+    return true;
+  }
+  cancelUpload(id) {
+    const task = this.active.get(String(id));
+    if (!task || task.type !== 'enviando' || !task.req) return false;
+    task.cancelled = true;
+    if (task.wake) task.wake();
+    task.req.destroy();
+    this.onActivity();
+    return true;
+  }
+  async _waitUploads(task) {
+    while (this.uploadsPaused && !task.cancelled) {
+      await new Promise((resolve) => {
+        const wake = () => { this._pauseWaiters.delete(wake); task.wake = null; resolve(); };
+        task.wake = wake;
+        this._pauseWaiters.add(wake);
+      });
+    }
+  }
 
   _pathOf(req) {
     const u = new URL(req.url, 'http://x');
@@ -247,7 +275,7 @@ class DriveServer {
     const nPartes = total !== null ? Math.max(1, Math.ceil(total / PART_SIZE)) : null;
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
     const parts = [];
-    const t = this._track('enviando', name, total || 0);
+    const t = this._track('enviando', name, total || 0, req);
     let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0;
     try {
       ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
@@ -272,7 +300,11 @@ class DriveServer {
       let fim = false;
       req.on('aborted', () => { fim = true; });
       for await (let chunk of req) {
+        await this._waitUploads(t);
+        if (t.cancelled || req.destroyed) throw new Error('Upload cancelled');
         while (chunk.length) {
+          await this._waitUploads(t);
+          if (t.cancelled || req.destroyed) throw new Error('Upload cancelled');
           if (!envio) abrir();
           const take = Math.min(chunk.length, PART_SIZE - noEnvio);
           await envio.escrever(chunk.subarray(0, take));
@@ -290,6 +322,7 @@ class DriveServer {
       // desfaz o que já subiu
       if (parts.length) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});
       this._untrack(t);
+      if (this.ganchos.transferencia) { try { this.ganchos.transferencia({ success: false, cancelled: !!t.cancelled, name, error: e.message }); } catch {} }
       throw e;
     }
     this._untrack(t);
@@ -299,6 +332,7 @@ class DriveServer {
     const old = this.index.putFile(p, { size, parts });
     const seg = Math.max((Date.now() - t.started) / 1000, 0.1);
     this.log(`Sent to Telegram: ${p} (${(size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s${chave ? ', encrypted' : ''})`);
+    if (this.ganchos.transferencia) { try { this.ganchos.transferencia({ success: true, name, size }); } catch {} }
     await this._deleteOrphans(old, this.carenciaApagar);
     res.writeHead(existing ? 204 : 201);
     res.end();
@@ -327,9 +361,10 @@ class DriveServer {
   }
 
   async _delete(req, res, p) {
+    const wasTrashed = this.ganchos.toTrash ? this.ganchos.toTrash(p) : false;
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
     const removed = this.index.remove(p);
-    if (!manter) await this._deleteOrphans(removed);
+    if (!manter && !wasTrashed) await this._deleteOrphans(removed);
     res.writeHead(204);
     res.end();
   }
@@ -352,6 +387,7 @@ class DriveServer {
     try { dest = norm(decodeURIComponent(new URL(destHeader, 'http://x').pathname)); } catch { res.writeHead(400); return res.end(); }
     const overwrite = (req.headers.overwrite || 'T').toUpperCase() !== 'F';
     const existed = !!this.index.get(dest);
+    if (existed && overwrite && this.ganchos.toTrash) this.ganchos.toTrash(dest);
     const removed = req.method === 'MOVE' ? this.index.move(p, dest, overwrite) : this.index.copy(p, dest, overwrite);
     await this._deleteOrphans(removed);
     if (this.ganchos.aoMover) this.ganchos.aoMover(p, dest, req.method === 'COPY');

@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -210,6 +210,10 @@ app.whenReady().then(async () => {
     saveConfig: (c) => { config = c; saveConfig(c); },
     log: (line) => { console.log(line); registrar(line); },
     onState: (s) => { send('estado', s); updateTray(s); },
+    onTransfer: (info) => {
+      if (config.transferNotifications !== true || info.cancelled || !Notification.isSupported()) return;
+      new Notification({ title: info.success ? 'Tele2Drive upload complete' : 'Tele2Drive upload failed', body: info.success ? `${info.name} uploaded.` : `${info.name}: ${info.error || 'upload failed'}` }).show();
+    },
   });
   // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
   engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
@@ -257,6 +261,14 @@ ipcMain.handle('qrIniciar', wrap(() => { engine.startQr().catch((e) => send('err
 ipcMain.handle('qrCancelar', wrap(() => engine.cancelQr()));
 ipcMain.handle('pararReconexao', wrap(() => engine.pararReconexao()));
 ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
+ipcMain.handle('pauseUploads', wrap(() => engine.pauseUploads()));
+ipcMain.handle('resumeUploads', wrap(() => engine.resumeUploads()));
+ipcMain.handle('cancelUpload', wrap((id) => engine.cancelUpload(id)));
+ipcMain.handle('searchFiles', wrap((o) => engine.searchFiles(o)));
+ipcMain.handle('setFavorite', wrap((p, favorite) => engine.setFavorite(p, favorite)));
+ipcMain.handle('openDriveFile', wrap((p) => shell.openPath(engine.driveFilePath(p))));
+ipcMain.handle('restoreTrash', wrap((id) => engine.restoreTrash(id)));
+ipcMain.handle('emptyTrash', wrap((id) => engine.emptyTrash(id)));
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {
@@ -287,7 +299,13 @@ ipcMain.handle('opcoes', wrap(() => ({
   cacheSizeGB: config.cacheSizeGB || 10,
   miniaturas: config.miniaturas !== false,
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
+  uploadLimitKBps: engine._limiteUploadKBps(),
   cachePreviasMB: engine._limitePrevias(),
+  cacheMaxAgeDays: engine._cacheMaxAgeDays(),
+  recycleBinDays: Math.max(1, Math.min(365, Number(config.recycleBinDays) || 30)),
+  transferNotifications: config.transferNotifications === true,
+  theme: config.theme === 'light' ? 'light' : 'dark',
+  language: config.language === 'si' ? 'si' : 'en',
   pastaCache: engine._pastaCache(),
   pastaCachePadrao: !config.pastaCache,
   portable: !!portableDir,
@@ -296,6 +314,15 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
+  if ('uploadLimitKBps' in o) engine.setUploadLimit(o.uploadLimitKBps);
+  if ('cacheMaxAgeDays' in o) engine.setCacheMaxAgeDays(o.cacheMaxAgeDays);
+  if ('recycleBinDays' in o) {
+    config.recycleBinDays = Math.max(1, Math.min(365, Number(o.recycleBinDays) || 30));
+    await engine.purgeTrash();
+  }
+  if ('transferNotifications' in o) config.transferNotifications = !!o.transferNotifications;
+  if ('theme' in o) config.theme = o.theme === 'light' ? 'light' : 'dark';
+  if ('language' in o) config.language = o.language === 'si' ? 'si' : 'en';
   if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
   saveConfig(config);
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });

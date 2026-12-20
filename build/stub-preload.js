@@ -4,18 +4,21 @@ const { contextBridge } = require('electron');
 
 const canais = [
   'estado', 'enviarCodigo', 'entrar', 'senha', 'qrIniciar', 'qrCancelar', 'pararReconexao',
-  'limparPrevias', 'montar', 'desmontar', 'instalarWinfsp', 'abrirUnidade', 'letras', 'backup',
+  'limparPrevias', 'pauseUploads', 'resumeUploads', 'cancelUpload', 'searchFiles', 'setFavorite', 'openDriveFile', 'restoreTrash', 'emptyTrash',
+  'montar', 'desmontar', 'instalarWinfsp', 'abrirUnidade', 'letras', 'backup',
   'conversas', 'salvarSync', 'sincronizar', 'buscarMudancas', 'reativarPasta', 'esquecerPasta',
   'sair', 'abrirDados', 'opcoes', 'salvarOpcoes', 'escolherPastaCache', 'validarChaveApi',
   'salvarChaveApi', 'limparChaveApi', 'cifraLigar', 'cifraDesligar', 'cifraDesbloquear', 'cifraTrocar',
   'verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao',
 ];
 
-let estadoAtual = { status: 'desconectado', hasApi: false, variante: 'public', user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', miniaturas: null, previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], log: [] };
+let estadoAtual = { status: 'desconectado', hasApi: false, variante: 'public', user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', miniaturas: null, previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], uploadsPaused: false, recycleBin: [], largestFiles: [], recentFiles: [], theme: 'dark', language: 'en', log: [] };
 const api = {};
 const respostas = {};
 const chamadas = [];
 for (const k of canais) api[k] = async (...a) => { chamadas.push({ canal: k, args: a }); return (respostas[k] ? respostas[k] : { ok: true, data: {} }); };
+respostas.opcoes = { ok: true, data: { autoMount: true, autoStart: false, cacheSizeGB: 10, miniaturas: true, modoEnvio: 'direto', uploadLimitKBps: 0, cachePreviasMB: 1024, cacheMaxAgeDays: 0, recycleBinDays: 30, transferNotifications: false, theme: 'dark', language: 'en', pastaCache: 'C:\\Tele2Drive' } };
+respostas.searchFiles = { ok: true, data: [] };
 // contextBridge copies values across worlds, so the call log is handed over through functions
 // (a shared array would read as a frozen snapshot inside the page).
 api.__chamadas = () => chamadas.map((c) => ({ canal: c.canal, args: c.args.slice() }));
