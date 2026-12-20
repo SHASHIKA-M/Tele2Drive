@@ -204,8 +204,8 @@ Windows mode, limited to 50 MB per file.
 Requires **Node.js 20+** and Windows.
 
 ```bash
-git clone https://github.com/dimzfrantic/tele2drive.git
-cd tele2drive
+git clone https://github.com/SHASHIKA-M/Tele2Drive.git
+cd Tele2Drive
 npm install
 ```
 
