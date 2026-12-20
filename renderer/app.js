@@ -167,12 +167,13 @@ function renderTrash(items = []) {
   }
 }
 
-let recentOverviewExpanded = false;
+const overviewExpanded = { largestFiles: false, recentFiles: false };
 function renderOverview(id, items, collapsedLimit = Infinity) {
   const el = $(id); el.innerHTML = '';
   if (!items || !items.length) { el.textContent = 'No files yet.'; return; }
   const expandable = Number.isFinite(collapsedLimit) && items.length > collapsedLimit;
-  const visible = expandable && id === 'recentFiles' && !recentOverviewExpanded ? items.slice(0, collapsedLimit) : items;
+  const expanded = overviewExpanded[id] === true;
+  const visible = expandable && !expanded ? items.slice(0, collapsedLimit) : items;
   for (const f of visible) {
     const row = document.createElement('div'); row.className = 'overview-row';
     const p = document.createElement('span'); p.textContent = f.path;
@@ -182,9 +183,9 @@ function renderOverview(id, items, collapsedLimit = Infinity) {
   if (expandable) {
     const more = document.createElement('button');
     more.className = 'sec overview-more';
-    more.textContent = recentOverviewExpanded ? 'Show less' : 'See more...';
-    more.setAttribute('aria-expanded', String(recentOverviewExpanded));
-    more.onclick = () => { recentOverviewExpanded = !recentOverviewExpanded; renderOverview(id, items, collapsedLimit); };
+    more.textContent = expanded ? 'Show less' : 'See more...';
+    more.setAttribute('aria-expanded', String(expanded));
+    more.onclick = () => { overviewExpanded[id] = !expanded; renderOverview(id, items, collapsedLimit); };
     el.appendChild(more);
   }
 }
@@ -260,7 +261,7 @@ function render(s) {
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Full' : 'Native') : '—';
-  renderOverview('largestFiles', s.largestFiles);
+  renderOverview('largestFiles', s.largestFiles, 1);
   renderOverview('recentFiles', s.recentFiles, 1);
   $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
