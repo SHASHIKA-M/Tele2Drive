@@ -6,7 +6,7 @@ on:
       tag:
         description: Existing release tag to build and attach assets to
         required: true
-        default: v0.13.8
+        default: v0.13.9
         type: string
 
 permissions:
@@ -136,6 +136,7 @@ jobs:
           - Added multiple Telegram account profiles with independent sessions, channels, indexes, caches, and drive letters (T:, U:, V: and onward).
           - Saved profiles reconnect and mount their assigned drives automatically at startup, unless auto-mount is disabled for that account.
           - Fixed account creation's drive-letter lookup so adding another account works correctly.
+          - Automatically removes unfinished account profiles when you leave setup, quit, restart, or leave setup idle for 15 minutes; linked accounts are kept.
           - Refined Drive-screen motion and interaction animations, including reduced-motion support.
 
           **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).
