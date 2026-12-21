@@ -7,6 +7,7 @@ const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
 const { spawn } = require('child_process');
 const { winfspInstalled, freeLetters } = require('./src/mount');
+const { isUnconnectedAccountProfile } = require('./src/account-profile');
 const atualizacao = require('./src/atualizacao');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
@@ -119,6 +120,7 @@ let config = {};
 let activeAccountId = 'default';
 const accountProfiles = new Map();
 const accountManifestFile = path.join(dataDir, 'accounts.json');
+const PENDING_ACCOUNT_TTL_MS = 15 * 60 * 1000;
 
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 
@@ -220,6 +222,9 @@ async function quitApp() {
     if (r.response === 0) return;
   }
   quitting = true;
+  for (const profile of [...accountProfiles.values()]) {
+    if (profile.pending) await removePendingAccount(profile.id);
+  }
   await Promise.all([...accountProfiles.values()].map((p) => p.engine && p.engine.shutdown().catch(() => {})));
   app.quit();
 }
@@ -230,12 +235,49 @@ function readAccountManifest() {
     return Array.isArray(data.accounts) ? data.accounts.filter((a) => a && /^[a-f0-9-]{36}$/i.test(a.id)) : [];
   } catch { return []; }
 }
+function readStoredConfig(file) {
+  for (const candidate of [file, file + '.bak']) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+    } catch {}
+  }
+  return null;
+}
 function saveAccountManifest() {
   const accounts = [...accountProfiles.keys()].filter((id) => id !== 'default').map((id) => ({ id }));
   const tmp = accountManifestFile + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify({ accounts }, null, 2));
   fs.renameSync(tmp, accountManifestFile);
 }
+async function removePendingAccount(id) {
+  if (!id || id === 'default') return false;
+  const profile = accountProfiles.get(id);
+  if (!profile || !profile.pending || profile.removing) return false;
+  profile.removing = true;
+
+  clearTimeout(profile.pendingTimer);
+  profile.pendingTimer = null;
+  profile.engine.cancelQr();
+  profile.engine.pararReconexao();
+  await profile.engine.shutdown().catch(() => {});
+  if (profile.engine.tg) await profile.engine.tg.disconnect().catch(() => {});
+
+  const wasActive = activeAccountId === id;
+  if (wasActive) {
+    const fallback = accountProfiles.get('default');
+    activeAccountId = fallback.id;
+    engine = fallback.engine;
+    config = fallback.config;
+  }
+  accountProfiles.delete(id);
+  fs.rmSync(profile.dir, { recursive: true, force: true });
+  saveAccountManifest();
+  if (wasActive) sendActiveState();
+  else updateTray();
+  return true;
+}
+
 function accountLabel(profile, index) {
   const user = profile.engine.user;
   return (user && (user.name || user.phone)) || profile.config.accountName || `Account ${index + 1}`;
@@ -260,17 +302,31 @@ function sendActiveState() {
   send('estado', accountState());
   updateTray();
 }
-function activateAccount(id) {
-  const p = accountProfiles.get(id);
+async function activateAccount(id) {
+  const target = String(id);
+  const current = accountProfiles.get(activeAccountId);
+  if (current && current.id !== target && current.pending) await removePendingAccount(current.id);
+  const p = accountProfiles.get(target);
   if (!p) throw new Error('Telegram account not found.');
-  activeAccountId = id;
+  activeAccountId = target;
   engine = p.engine;
   config = p.config;
   sendActiveState();
   return accountState();
 }
 function createAccountProfile(id, profileConfig, profileDir, profileConfigFile) {
-  const profile = { id, config: profileConfig, dir: profileDir, configFile: profileConfigFile, engine: null };
+  const unreadSession = Boolean((naoLidos.get(profileConfigFile) || {}).session);
+  const profile = {
+    id, config: profileConfig, dir: profileDir, configFile: profileConfigFile, engine: null,
+    pending: profileConfig.accountLinked !== true && profileConfig.accountPending === true && !profileConfig.session && !unreadSession && !profileConfig.channel,
+    pendingTimer: null, removing: false,
+  };
+  const alreadyLinked = id !== 'default' && (profileConfig.accountLinked === true || profileConfig.session || unreadSession || profileConfig.channel);
+  if (alreadyLinked && profileConfig.accountLinked !== true) {
+    profileConfig.accountLinked = true;
+    profileConfig.accountPending = false;
+    saveConfigFile(profileConfigFile, profileConfig);
+  }
   const profileEngine = new Engine({
     dataDir: profileDir, rclonePath, config: profileConfig,
     saveConfig: (c) => {
@@ -289,9 +345,26 @@ function createAccountProfile(id, profileConfig, profileDir, profileConfigFile) 
   profile.engine = profileEngine;
   accountProfiles.set(id, profile);
   profileEngine.onLoggedIn = () => {
+    if (profile.removing) return;
+    if (profile.config.accountPending === true || profile.pending) {
+      clearTimeout(profile.pendingTimer);
+      profile.pendingTimer = null;
+      profile.config.accountPending = false;
+      profile.config.accountLinked = true;
+      profile.pending = false;
+      profileEngine.saveConfig(profile.config);
+      saveAccountManifest();
+    }
     if (profile.config.autoMount !== false) doMount(undefined, profileEngine, profile.config)
       .then(() => profileEngine.refreshLetters()).catch((e) => profileEngine.log('Automatic mount failed:', e.message));
   };
+  if (profile.pending) {
+    profile.pendingTimer = setTimeout(() => {
+      removePendingAccount(id).then((removed) => {
+        if (removed) send('erro', 'Account setup expired and the unfinished account was removed. Add it again to retry.');
+      }).catch((e) => profileEngine.log('Could not remove unfinished account:', e.message));
+    }, PENDING_ACCOUNT_TTL_MS);
+  }
   return profile;
 }
 async function allocateAccountLetter() {
@@ -301,13 +374,15 @@ async function allocateAccountLetter() {
   return order.find((letter) => available.includes(letter) && !reserved.has(letter));
 }
 async function addTelegramAccount() {
+  const current = accountProfiles.get(activeAccountId);
+  if (current && current.pending) await removePendingAccount(current.id);
   const letter = await allocateAccountLetter();
   if (!letter) throw new Error('No free drive letters are available for another Telegram account.');
   const id = crypto.randomUUID();
   const dir = path.join(dataDir, 'accounts', id);
   const cfgPath = path.join(dir, 'config.json');
   const profileConfig = { ...JSON.parse(JSON.stringify(config)), session: '', channel: null, lastBackupMsgId: null, chaveCifra: '', cifrar: false,
-    letter, autoMount: true, accountName: `Account ${accountProfiles.size + 1}` };
+    letter, autoMount: true, accountName: `Account ${accountProfiles.size + 1}`, accountPending: true, accountLinked: false };
   delete profileConfig.pastaCache; // keep each account's cache isolated under its own profile folder
   for (const key of ['syncAuto', 'syncModo', 'syncIntervaloMin', 'syncHorario', 'syncFilter']) delete profileConfig[key];
   fs.mkdirSync(dir, { recursive: true });
@@ -322,11 +397,19 @@ app.whenReady().then(async () => {
   config = loadConfig();
   config.letter = config.letter || 'T';
   const primary = createAccountProfile('default', config, dataDir, configFile);
+  let accountManifestChanged = false;
   for (const item of readAccountManifest()) {
     const dir = path.join(dataDir, 'accounts', item.id);
     const cfgPath = path.join(dir, 'config.json');
-    if (!fs.existsSync(cfgPath)) continue;
+    if (!fs.existsSync(cfgPath)) { accountManifestChanged = true; continue; }
+    const rawProfileConfig = readStoredConfig(cfgPath);
     const profileConfig = loadConfigFile(cfgPath);
+    const unreadSession = Boolean((naoLidos.get(cfgPath) || {}).session);
+    if (isUnconnectedAccountProfile(rawProfileConfig, profileConfig, unreadSession)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      accountManifestChanged = true;
+      continue;
+    }
     const duplicatedLetter = [...accountProfiles.values()].some((p) => p.config.letter && p.config.letter === profileConfig.letter);
     if (!profileConfig.letter || duplicatedLetter) {
       profileConfig.letter = await allocateAccountLetter() || 'T';
@@ -334,6 +417,7 @@ app.whenReady().then(async () => {
     }
     createAccountProfile(item.id, profileConfig, dir, cfgPath);
   }
+  if (accountManifestChanged) saveAccountManifest();
   activeAccountId = primary.id;
   engine = primary.engine;
   config = primary.config;
