@@ -32,6 +32,8 @@ const checks = {
     .every((k) => preload.includes(k)),
   'library/transfer IPC wired': ['pauseUploads', 'resumeUploads', 'cancelUpload', 'searchFiles', 'setFavorite', 'openDriveFile', 'restoreTrash', 'emptyTrash']
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
+  'drive-letter change wired': main.includes("ipcMain.handle('changeDriveLetter'") && preload.includes('changeDriveLetter:')
+    && stub.includes("'changeDriveLetter'") && htmlIds.has('btTrocarLetra') && js.includes("$('btTrocarLetra')"),
   'sync filters wired': /filter:\s*this\.config\.syncFilter/.test(engine) && /data-filter-category/.test(html),
   'recovery IPC wired': ['exportIndexBackup', 'importIndexBackup', 'verifyIntegrity', 'exportDiagnostics']
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
