@@ -4,7 +4,7 @@ const api = window.api;
 let estado = null;
 const translatedOriginals = new WeakMap();
 const siText = {
-  'Drive': 'ඩ්‍රයිව්', 'Sync': 'සමමුහුර්තකරණය', 'Options': 'සැකසුම්', 'Log': 'ලොග්',
+  'Drive': 'ඩ්‍රයිව්', 'Sync': 'සමමුහුර්තකරණය', 'Options': 'සැකසුම්', 'Log': 'ලොග්', '+ Account': '+ ගිණුම',
   'Search & favorites': 'සෙවීම සහ ප්‍රියතම', 'Search files...': 'ගොනු සොයන්න...',
   'Favorites only': 'ප්‍රියතම පමණක්', 'Transfers': 'මාරු කිරීම්',
   'Pause uploads': 'උඩුගත කිරීම් නවත්වන්න', 'Resume uploads': 'උඩුගත කිරීම් නැවත අරඹන්න',
@@ -38,7 +38,7 @@ const siText = {
   'No size limit': 'ප්‍රමාණ සීමාවක් නැත', 'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
   'No files yet.': 'තවම ගොනු නැත.', 'Uploading': 'උඩුගත වෙමින්', 'Downloading': 'බාගත වෙමින්', 'Queued': 'පෝලිමේ', 'Paused': 'විරාම කර ඇත',
   'Disconnected': 'විසන්ධි වී ඇත', 'Ready to mount': 'සම්බන්ධ කිරීමට සූදානම්', 'Open in Explorer': 'Explorer හි විවෘත කරන්න',
-  'Mount drive': 'ඩ්‍රයිව් සම්බන්ධ කරන්න', 'Unmount': 'විසන්ධි කරන්න', 'Letter': 'අකුර', 'Change letter': 'අකුර වෙනස් කරන්න', 'Open': 'විවෘත කරන්න'
+  'Mount drive': 'ඩ්‍රයිව් සම්බන්ධ කරන්න', 'Unmount': 'විසන්ධි කරන්න', 'Letter': 'අකුර', 'Drive letter': 'ඩ්‍රයිව් අකුර', 'The default drive letter is T:. Change it here. If the drive is already mounted, saving will briefly remount it using the new letter.': 'පෙරනිමි ඩ්‍රයිව් අකුර T: යි. එය මෙහි වෙනස් කරන්න. ඩ්‍රයිව් එක දැනට සම්බන්ධ කර ඇත්නම්, සුරැකීමේදී නව අකුරෙන් නැවත සම්බන්ධ වේ.', 'Open': 'විවෘත කරන්න'
 
 };
 function setLanguage(locale) {
@@ -190,8 +190,21 @@ function renderOverview(id, items, collapsedLimit = Infinity) {
   }
 }
 
+function renderAccountSelector(s) {
+  const select = $('accountSelect');
+  const accounts = s.accounts || [];
+  const signature = accounts.map((a) => `${a.id}:${a.name}:${a.letter}:${a.mounted}`).join('|');
+  if (select.dataset.signature !== signature) {
+    select.replaceChildren(...accounts.map((a) => new Option(`${a.name} · ${a.letter}:${a.mounted ? ' mounted' : ''}`, a.id)));
+    select.dataset.signature = signature;
+  }
+  if (s.accountId && accounts.some((a) => a.id === s.accountId)) select.value = s.accountId;
+  $('accountSelect').classList.toggle('oculto', accounts.length < 2);
+}
+
 function render(s) {
   estado = s;
+  renderAccountSelector(s);
   document.body.classList.toggle('light', s.theme === 'light');
   setLanguage(s.language || 'en');
   renderTrash(s.recycleBin || []);
@@ -248,20 +261,6 @@ function render(s) {
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
-  const sel = $('letra');
-  sel.disabled = !logado;
-  const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
-  const atual = m ? (letras.includes(sel.value) ? sel.value : m.letter) : (sel.value || s.letter);
-  if (sel.dataset.l !== letras.join()) {
-    sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
-    sel.dataset.l = letras.join();
-  }
-  sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
-  const btTrocarLetra = $('btTrocarLetra');
-  const letraPendente = !!m && sel.value !== m.letter;
-  btTrocarLetra.classList.toggle('oculto', !letraPendente);
-  btTrocarLetra.disabled = !letraPendente || (s.activity || []).length > 0;
-  btTrocarLetra.title = (s.activity || []).length ? 'Wait for active transfers to finish before changing the drive letter.' : '';
   $('nArq').textContent = s.stats.files.toLocaleString('en-US');
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
@@ -309,6 +308,33 @@ function render(s) {
 }
 
 // ---------- events ----------
+$('accountSelect').addEventListener('change', async () => {
+  const selected = $('accountSelect').value;
+  if (!selected || selected === (estado && estado.accountId)) return;
+  const s = await chamar(null, 'selectAccount', selected);
+  if (!s) return;
+  conversas = null;
+  syncFilterDirty = false;
+  agendaMexida = false;
+  qrPedido = false;
+  aba = 'qr';
+  editandoChave = false;
+  if (telaAtual === 'opcoes') carregarOpcoes();
+  if (telaAtual === 'sync') carregarConversas();
+  render(s);
+});
+$('btAddAccount').onclick = async () => {
+  const s = await chamar($('btAddAccount'), 'addAccount');
+  if (!s) return;
+  telaAtual = 'unidade';
+  document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === 'unidade'));
+  conversas = null;
+  qrPedido = false;
+  aba = 'qr';
+  editandoChave = false;
+  render(s);
+  toast('New Telegram account added. Scan its QR code to sign in.');
+};
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', async () => {
   document.querySelectorAll('.nav').forEach((x) => x.classList.toggle('ativo', x === b));
   telaAtual = b.dataset.tela;
@@ -356,15 +382,7 @@ for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'bt
 
 $('btMontar').onclick = async () => {
   toast('Mounting the drive...');
-  if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Drive mounted! Open File Explorer.');
-};
-$('btTrocarLetra').onclick = async () => {
-  const mounted = estado && estado.mounted;
-  const next = $('letra').value;
-  if (!mounted || !next || next === mounted.letter) return;
-  if ((estado.activity || []).length) return toast('Wait for active transfers to finish before changing the drive letter.', true);
-  if (!confirm(`Change the drive from ${mounted.letter}: to ${next}:? Close files open from this drive first. It will briefly unmount and remount.`)) return;
-  if (await chamar($('btTrocarLetra'), 'changeDriveLetter', next)) toast(`Drive letter changed to ${next}:.`);
+  if (await chamar($('btMontar'), 'montar')) toast('Drive mounted! Open File Explorer.');
 };
 $('btAbrir').onclick = () => api.abrirUnidade();
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };
@@ -375,16 +393,28 @@ $('favoritesOnly').addEventListener('change', searchLibrary);
 $('btEmptyTrash').onclick = async () => { if (confirm('Permanently delete everything in the Recycle Bin?')) { if (await chamar($('btEmptyTrash'), 'emptyTrash')) { toast('Recycle Bin emptied.'); $('recycleList').dataset.sig = ''; } } };
 $('btPauseUploads').onclick = async () => { if (await chamar($('btPauseUploads'), 'pauseUploads')) toast('Uploads paused.'); };
 $('btResumeUploads').onclick = async () => { if (await chamar($('btResumeUploads'), 'resumeUploads')) toast('Uploads resumed.'); };
-$('letra').addEventListener('focus', () => api.letras());
-$('letra').addEventListener('change', () => { if (estado) render(estado); });
 
 let pastaCacheEscolhida; // undefined = unchanged; '' = default
 const modoEscolhido = () => (document.querySelector('input[name=modoEnvio]:checked') || {}).value || 'direto';
 const atualizaModo = () => $('lblCache').classList.toggle('oculto', modoEscolhido() !== 'cache');
 document.querySelectorAll('input[name=modoEnvio]').forEach((r) => r.addEventListener('change', atualizaModo));
+async function carregarDriveLetterOptions(preferred) {
+  const free = await chamar(null, 'letras');
+  if (!Array.isArray(free)) return;
+  const mounted = estado && estado.mounted ? estado.mounted.letter : null;
+  const letters = [...new Set([...(mounted ? [mounted] : []), ...free])].sort();
+  const sel = $('optDriveLetter');
+  sel.replaceChildren(...letters.map((letter) => new Option(`${letter}:`, letter)));
+  const target = letters.includes(preferred) ? preferred
+    : mounted && letters.includes(mounted) ? mounted
+      : letters.includes('T') ? 'T' : letters[0] || '';
+  sel.value = target;
+}
+$('optDriveLetter').addEventListener('focus', () => carregarDriveLetterOptions($('optDriveLetter').value));
 async function carregarOpcoes() {
   const o = await chamar(null, 'opcoes');
   if (!o) return;
+  await carregarDriveLetterOptions(estado && estado.mounted ? estado.mounted.letter : (o.letter || 'T'));
   $('optAutoMount').checked = o.autoMount;
   $('optAutoStart').checked = o.autoStart;
   $('optTheme').value = o.theme || 'dark';
@@ -415,12 +445,22 @@ $('btPastaCache').onclick = async () => {
 };
 $('btPastaPadrao').onclick = () => { pastaCacheEscolhida = ''; $('infoPastaCache').textContent = 'Default folder (click Save)'; };
 $('btSalvarOpc').onclick = async () => {
+  const letter = $('optDriveLetter').value;
+  const mountedLetter = estado && estado.mounted ? estado.mounted.letter : null;
+  if (mountedLetter && letter !== mountedLetter) {
+    if ((estado.activity || []).length) return toast('Finish active transfers before changing the drive letter.', true);
+    if (!confirm(`Change the drive from ${mountedLetter}: to ${letter}:? Close files open from this drive first. It will briefly unmount and remount.`)) return;
+  }
   const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, theme: $('optTheme').value, language: $('optLanguage').value, transferNotifications: $('optNotifications').checked, recycleBinDays: Number($('optRecycleDays').value), cacheMaxAgeDays: Number($('optCacheAge').value), cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), uploadLimitKBps: Number($('optUploadLimit').value), cachePreviasMB: Number($('optPrevias').value) };
+  if (letter) o.letter = letter;
   if (pastaCacheEscolhida !== undefined) o.pastaCache = pastaCacheEscolhida;
   const r = await chamar($('btSalvarOpc'), 'salvarOpcoes', o);
   if (!r) return;
   pastaCacheEscolhida = undefined;
-  toast(r.remontar === 'feito' ? 'Options saved. The drive was remounted with the new mode.' : r.remontar === 'depois' ? 'Options saved. The new mode applies when the uploads finish and the drive is mounted again.' : 'Options saved.');
+  const mensagem = r.remontar === 'feito' ? (r.letterChanged ? `Options saved. Drive letter changed to ${letter}: and the drive was remounted with the new mode.` : 'Options saved. The drive was remounted with the new mode.')
+    : r.remontar === 'depois' ? 'Options saved. The new mode applies when the uploads finish and the drive is mounted again.'
+      : r.letterChanged ? `Options saved. Drive letter changed to ${letter}:.` : 'Options saved.';
+  toast(mensagem);
   carregarOpcoes();
 };
 

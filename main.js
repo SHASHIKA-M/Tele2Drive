@@ -33,7 +33,7 @@ const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'w
 //  - se a decifragem falhar uma vez, o valor original é mantido no arquivo (o login não se perde);
 //  - cópia de segurança (config.json.bak) usada se o config.json corromper (ex.: queda de energia).
 const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra'];
-const naoLidos = {}; // segredos que não consegui decifrar: preservados como estavam
+const naoLidos = new Map(); // segredos não lidos, preservados por arquivo de conta
 // Registro em arquivo (dados\registro.log) — ajuda a entender problemas sem precisar de console.
 const arqRegistro = path.join(dataDir, 'registro.log');
 function registrar(line) {
@@ -67,46 +67,58 @@ function decifrarSegredo(enc) {
   return safeStorage.decryptString(Buffer.from(enc, 'base64'));
 }
 
-function lerArquivoConfig() {
-  for (const f of [configFile, configFile + '.bak']) {
-    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== configFile) registrar('config.json unreadable: using the backup copy'); return j; }
+function lerArquivoConfig(file) {
+  for (const f of [file, file + '.bak']) {
+    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== file) registrar(`${path.basename(file)} unreadable: using the backup copy`); return j; }
     catch (e) { if (e.code !== 'ENOENT') registrar(`${path.basename(f)} unreadable: ${e.message}`); }
   }
   return {};
 }
 
-function loadConfig() {
-  const raw = lerArquivoConfig();
+function loadConfigFile(file) {
+  const raw = lerArquivoConfig(file);
   const cfg = { ...raw };
-  registrar(`--- Starting v${app.getVersion()} (${app.isPackaged ? 'installed' : 'dev'}) data=${dataDir} encryption=${safeStorage.isEncryptionAvailable()}`);
+  const unread = {};
   for (const k of SECRET_KEYS) {
     if (raw[k + 'Enc']) {
       try { cfg[k] = decifrarSegredo(raw[k + 'Enc']); registrar(`${k}: read (${cfg[k].length})`); }
-      catch (e) { cfg[k] = ''; naoLidos[k] = raw[k + 'Enc']; registrar(`${k}: could NOT decrypt (kept in the file): ${e.message}`); }
+      catch (e) { cfg[k] = ''; unread[k] = raw[k + 'Enc']; registrar(`${k}: could NOT decrypt (kept in the file): ${e.message}`); }
       delete cfg[k + 'Enc'];
     } else if (raw[k]) registrar(`${k}: in plain text (will be encrypted)`);
   }
+  naoLidos.set(file, unread);
   return cfg;
 }
-function saveConfig(cfg) {
+function saveConfigFile(file, cfg) {
   const out = { ...cfg };
+  const unread = naoLidos.get(file) || {};
   for (const k of SECRET_KEYS) {
-    if (out[k]) { out[k + 'Enc'] = cifrarSegredo(out[k]); delete naoLidos[k]; }
-    else if (naoLidos[k]) out[k + 'Enc'] = naoLidos[k]; // não apaga o que não consegui ler
+    if (out[k]) { out[k + 'Enc'] = cifrarSegredo(out[k]); delete unread[k]; }
+    else if (unread[k]) out[k + 'Enc'] = unread[k]; // preserve a value we could not decrypt
     delete out[k];
   }
   const txt = JSON.stringify(out, null, 2);
-  const tmp = configFile + '.tmp';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
   fs.writeFileSync(tmp, txt);
-  fs.renameSync(tmp, configFile);
-  try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  fs.renameSync(tmp, file);
+  try { fs.writeFileSync(file + '.bak', txt); } catch {}
+  naoLidos.set(file, unread);
 }
+function loadConfig() {
+  registrar(`--- Starting v${app.getVersion()} (${app.isPackaged ? 'installed' : 'dev'}) data=${dataDir} encryption=${safeStorage.isEncryptionAvailable()}`);
+  return loadConfigFile(configFile);
+}
+function saveConfig(cfg) { return saveConfigFile(configFile, cfg); }
 
 let win = null;
 let tray = null;
 let engine = null;
 let quitting = false;
 let config = {};
+let activeAccountId = 'default';
+const accountProfiles = new Map();
+const accountManifestFile = path.join(dataDir, 'accounts.json');
 
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
 
@@ -141,93 +153,200 @@ function createWindow() {
     win.hide();
     if (!config.trayHintShown && tray) {
       tray.displayBalloon({ title: 'Tele2Drive', content: 'Still running here in the tray. The drive stays mounted.', iconType: 'info' });
-      config.trayHintShown = true; saveConfig(config);
+      config.trayHintShown = true; engine.saveConfig(config);
     }
   });
 }
 
-function updateTray(state) {
+function updateTray() {
   if (!tray) return;
-  const m = state && state.mounted;
-  tray.setToolTip(m ? `Tele2Drive — drive ${m.letter}: mounted` : 'Tele2Drive');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Open drive ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Mount drive', enabled: state && state.status === 'conectado', click: () => doMount() },
-    m ? { label: 'Unmount', click: () => engine.unmount() } : { type: 'separator' },
-    { type: 'separator' },
-    { label: 'Quit', click: () => quitApp() },
-  ]));
+  const allProfiles = [...accountProfiles.values()];
+  const mounted = allProfiles.filter((p) => p.engine.mounter.letter);
+  tray.setToolTip(mounted.length ? `Tele2Drive — ${mounted.map((p) => `${p.engine.mounter.letter}: ${accountLabel(p, allProfiles.indexOf(p))}`).join(' · ')}` : 'Tele2Drive');
+  const menu = [{ label: 'Open Tele2Drive', click: () => { win.show(); win.focus(); } }, { type: 'separator' }];
+  for (const [i, p] of [...accountProfiles.values()].entries()) {
+    const name = accountLabel(p, i);
+    const letter = p.engine.mounter.letter;
+    menu.push(letter
+      ? { label: `${letter}: — ${name}`, click: () => shell.openPath(`${letter}:\\`) }
+      : { label: `Mount ${name} (${p.config.letter || 'T'}:)`, enabled: p.engine.status === 'conectado', click: () => doMount(undefined, p.engine, p.config).catch((e) => p.engine.log('Mount failed:', e.message)) });
+    if (letter) menu.push({ label: `Unmount ${letter}:`, click: () => p.engine.unmount().catch((e) => p.engine.log('Unmount failed:', e.message)) });
+  }
+  menu.push({ type: 'separator' }, { label: 'Quit', click: () => quitApp() });
+  tray.setContextMenu(Menu.buildFromTemplate(menu));
 }
 
 // ---------- WinFsp (vem junto no app): sem ele a unidade fica limitada a arquivos de 50 MB ----------
 let instalandoWinfsp = null;
-function instalarWinfsp() {
+function instalarWinfsp(targetEngine = engine) {
   if (winfspInstalled()) return Promise.resolve(true);
   if (!fs.existsSync(winfspMsi)) return Promise.resolve(false);
   if (instalandoWinfsp) return instalandoWinfsp;
-  engine.log('Installing WinFsp (drive component). Confirm the Windows prompt...');
+  if (targetEngine) targetEngine.log('Installing WinFsp (drive component). Confirm the Windows prompt...');
   instalandoWinfsp = new Promise((resolve) => {
     const p = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'msiexec.exe'), ['/i', winfspMsi, '/passive', '/norestart'], { windowsHide: false });
     p.on('error', () => resolve(-1));
     p.on('exit', (code) => resolve(code));
   }).then((code) => {
     const ok = winfspInstalled();
-    engine.log(ok ? 'WinFsp installed: the drive has no size limit.' : `WinFsp was not installed (code ${code}). The drive will run in limited mode.`);
+    if (targetEngine) {
+      targetEngine.log(ok ? 'WinFsp installed: the drive has no size limit.' : `WinFsp was not installed (code ${code}). The drive will run in limited mode.`);
+      targetEngine._emit();
+    }
     instalandoWinfsp = null;
-    engine._emit();
     return ok;
   });
   return instalandoWinfsp;
 }
 
-async function doMount(letter) {
-  if (engine.mounter.letter) return engine.state();
-  // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
-  if (!winfspInstalled() && !config.winfspPerguntado) {
-    config.winfspPerguntado = true; saveConfig(config);
-    await instalarWinfsp();
+async function doMount(letter, targetEngine = engine, targetConfig = targetEngine ? targetEngine.config : config) {
+  if (!targetEngine) throw new Error('No Telegram account is selected.');
+  if (targetEngine.mounter.letter) return targetEngine.state();
+  // Install WinFsp once before the first mount; each account keeps its own preference.
+  if (!winfspInstalled() && !targetConfig.winfspPerguntado) {
+    targetConfig.winfspPerguntado = true;
+    targetEngine.saveConfig(targetConfig);
+    await instalarWinfsp(targetEngine);
   }
-  try { return await engine.mount(letter); }
-  catch (e) { engine.log('Error mounting:', e.message); throw e; }
+  try { return await targetEngine.mount(letter); }
+  catch (e) { targetEngine.log('Error mounting:', e.message); throw e; }
 }
 
 async function quitApp() {
-  const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
+  const busy = [...accountProfiles.values()].some((p) => p.engine && p.engine.server
+    && [...p.engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo'));
   if (busy) {
     const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
     if (r.response === 0) return;
   }
   quitting = true;
-  try { await engine.shutdown(); } catch {}
+  await Promise.all([...accountProfiles.values()].map((p) => p.engine && p.engine.shutdown().catch(() => {})));
   app.quit();
+}
+
+function readAccountManifest() {
+  try {
+    const data = JSON.parse(fs.readFileSync(accountManifestFile, 'utf8'));
+    return Array.isArray(data.accounts) ? data.accounts.filter((a) => a && /^[a-f0-9-]{36}$/i.test(a.id)) : [];
+  } catch { return []; }
+}
+function saveAccountManifest() {
+  const accounts = [...accountProfiles.keys()].filter((id) => id !== 'default').map((id) => ({ id }));
+  const tmp = accountManifestFile + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ accounts }, null, 2));
+  fs.renameSync(tmp, accountManifestFile);
+}
+function accountLabel(profile, index) {
+  const user = profile.engine.user;
+  return (user && (user.name || user.phone)) || profile.config.accountName || `Account ${index + 1}`;
+}
+function accountSummaries() {
+  return [...accountProfiles.values()].map((p, i) => ({
+    id: p.id,
+    name: accountLabel(p, i),
+    status: p.engine.status,
+    letter: p.engine.mounter.letter || p.config.letter || 'T',
+    mounted: !!p.engine.mounter.letter,
+    active: p.id === activeAccountId,
+  }));
+}
+function accountState(id = activeAccountId) {
+  const p = accountProfiles.get(id);
+  if (!p) throw new Error('Telegram account not found.');
+  return { ...p.engine.state(), accountId: id, accounts: accountSummaries(), variante: VARIANTE || 'personal', versao: app.getVersion() };
+}
+function sendActiveState() {
+  if (!accountProfiles.has(activeAccountId)) return;
+  send('estado', accountState());
+  updateTray();
+}
+function activateAccount(id) {
+  const p = accountProfiles.get(id);
+  if (!p) throw new Error('Telegram account not found.');
+  activeAccountId = id;
+  engine = p.engine;
+  config = p.config;
+  sendActiveState();
+  return accountState();
+}
+function createAccountProfile(id, profileConfig, profileDir, profileConfigFile) {
+  const profile = { id, config: profileConfig, dir: profileDir, configFile: profileConfigFile, engine: null };
+  const profileEngine = new Engine({
+    dataDir: profileDir, rclonePath, config: profileConfig,
+    saveConfig: (c) => {
+      profile.config = c;
+      if (activeAccountId === id) config = c;
+      saveConfigFile(profileConfigFile, c);
+    },
+    log: (line) => { console.log(`[${id}] ${line}`); registrar(`[${id}] ${line}`); },
+    onState: () => { sendActiveState(); },
+    onTransfer: (info) => {
+      if (profile.config.transferNotifications !== true || info.cancelled || !Notification.isSupported()) return;
+      const name = accountLabel(profile, [...accountProfiles.values()].indexOf(profile));
+      new Notification({ title: info.success ? `Tele2Drive · ${name}` : `Tele2Drive upload failed · ${name}`, body: info.success ? `${info.name} uploaded.` : `${info.name}: ${info.error || 'upload failed'}` }).show();
+    },
+  });
+  profile.engine = profileEngine;
+  accountProfiles.set(id, profile);
+  profileEngine.onLoggedIn = () => {
+    if (profile.config.autoMount !== false) doMount(undefined, profileEngine, profile.config)
+      .then(() => profileEngine.refreshLetters()).catch((e) => profileEngine.log('Automatic mount failed:', e.message));
+  };
+  return profile;
+}
+async function allocateAccountLetter() {
+  const available = await freeLetters();
+  const reserved = new Set([...accountProfiles.values()].map((p) => p.config.letter).filter(Boolean));
+  const order = [...'TUVWXYZ', ...'DEFGHIJKLMNOPQRS'];
+  return order.find((letter) => available.includes(letter) && !reserved.has(letter));
+}
+async function addTelegramAccount() {
+  const letter = await allocateAccountLetter();
+  if (!letter) throw new Error('No free drive letters are available for another Telegram account.');
+  const id = crypto.randomUUID();
+  const dir = path.join(dataDir, 'accounts', id);
+  const cfgPath = path.join(dir, 'config.json');
+  const profileConfig = { ...JSON.parse(JSON.stringify(config)), session: '', channel: null, lastBackupMsgId: null, chaveCifra: '', cifrar: false,
+    letter, autoMount: true, accountName: `Account ${accountProfiles.size + 1}` };
+  delete profileConfig.pastaCache; // keep each account's cache isolated under its own profile folder
+  for (const key of ['syncAuto', 'syncModo', 'syncIntervaloMin', 'syncHorario', 'syncFilter']) delete profileConfig[key];
+  fs.mkdirSync(dir, { recursive: true });
+  saveConfigFile(cfgPath, profileConfig);
+  createAccountProfile(id, profileConfig, dir, cfgPath);
+  saveAccountManifest();
+  return activateAccount(id);
 }
 
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.dimzfrantic.tele2drive');
   config = loadConfig();
-  engine = new Engine({
-    dataDir, rclonePath, config,
-    saveConfig: (c) => { config = c; saveConfig(c); },
-    log: (line) => { console.log(line); registrar(line); },
-    onState: (s) => { send('estado', s); updateTray(s); },
-    onTransfer: (info) => {
-      if (config.transferNotifications !== true || info.cancelled || !Notification.isSupported()) return;
-      new Notification({ title: info.success ? 'Tele2Drive upload complete' : 'Tele2Drive upload failed', body: info.success ? `${info.name} uploaded.` : `${info.name}: ${info.error || 'upload failed'}` }).show();
-    },
-  });
-  // depois de qualquer login (QR, telefone ou reconexão) monta a unidade sozinho
-  engine.onLoggedIn = () => { if (config.autoMount !== false) doMount().then(() => engine.refreshLetters()).catch(() => {}); };
+  config.letter = config.letter || 'T';
+  const primary = createAccountProfile('default', config, dataDir, configFile);
+  for (const item of readAccountManifest()) {
+    const dir = path.join(dataDir, 'accounts', item.id);
+    const cfgPath = path.join(dir, 'config.json');
+    if (!fs.existsSync(cfgPath)) continue;
+    const profileConfig = loadConfigFile(cfgPath);
+    const duplicatedLetter = [...accountProfiles.values()].some((p) => p.config.letter && p.config.letter === profileConfig.letter);
+    if (!profileConfig.letter || duplicatedLetter) {
+      profileConfig.letter = await allocateAccountLetter() || 'T';
+      saveConfigFile(cfgPath, profileConfig);
+    }
+    createAccountProfile(item.id, profileConfig, dir, cfgPath);
+  }
+  activeAccountId = primary.id;
+  engine = primary.engine;
+  config = primary.config;
   createWindow();
   tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.on('click', () => { win.show(); win.focus(); });
-  updateTray(engine.state());
-  engine.refreshLetters();
-
-  // reconecta sozinho e monta se estava configurado
-  try {
-    await engine.resume();
-  } catch (e) { engine.log('Did not reconnect:', e.message); }
-  engine.refreshLetters();
+  updateTray();
+  await Promise.all([...accountProfiles.values()].map(async (profile) => {
+    await profile.engine.refreshLetters();
+    try { await profile.engine.resume(); }
+    catch (e) { profile.engine.log('Did not reconnect:', e.message); }
+  }));
+  sendActiveState();
 });
 
 app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
@@ -253,7 +372,10 @@ function traduz(e) {
   return m;
 }
 
-ipcMain.handle('estado', wrap(async () => ({ ...(await engine.state()), variante: VARIANTE || 'personal', versao: app.getVersion() })));
+ipcMain.handle('estado', wrap(async () => accountState()));
+ipcMain.handle('accounts', wrap(() => accountSummaries()));
+ipcMain.handle('selectAccount', wrap((id) => activateAccount(String(id))));
+ipcMain.handle('addAccount', wrap(() => addTelegramAccount()));
 ipcMain.handle('enviarCodigo', wrap((phone) => engine.sendCode(phone)));
 ipcMain.handle('entrar', wrap((code) => engine.signIn(code)));
 ipcMain.handle('senha', wrap((pw) => engine.checkPassword(pw)));
@@ -270,46 +392,60 @@ ipcMain.handle('openDriveFile', wrap((p) => shell.openPath(engine.driveFilePath(
 ipcMain.handle('restoreTrash', wrap((id) => engine.restoreTrash(id)));
 ipcMain.handle('emptyTrash', wrap((id) => engine.emptyTrash(id)));
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
-ipcMain.handle('changeDriveLetter', wrap(async (letter) => {
-  const current = engine.mounter.letter;
+async function changeMountedDriveLetter(letter, targetEngine = engine) {
+  const current = targetEngine.mounter.letter;
   if (!current) throw new Error('Mount the drive before changing its letter.');
   const next = String(letter || '').trim().toUpperCase();
   if (!/^[D-Z]$/.test(next)) throw new Error('Choose a drive letter from D: to Z:.');
-  if (next === current) return engine.state();
+  if (next === current) return targetEngine.state();
+  const reserved = [...accountProfiles.values()].find((p) => p.engine !== targetEngine && p.config.letter === next);
+  if (reserved) throw new Error(`Drive ${next}: is assigned to another Telegram account. Choose a different letter first.`);
 
-  const mini = engine.miniaturas && engine.miniaturas.atual ? engine.miniaturas.atual.split('/').pop() : null;
-  const busy = engine.server && [...engine.server.active.values()].some((a) =>
+  const mini = targetEngine.miniaturas && targetEngine.miniaturas.atual ? targetEngine.miniaturas.atual.split('/').pop() : null;
+  const busy = targetEngine.server && [...targetEngine.server.active.values()].some((a) =>
     ['enviando', 'queued'].includes(a.type) || (a.type === 'baixando' && a.name !== mini));
   if (busy) throw new Error('Finish active transfers before changing the drive letter.');
 
-  const available = await engine.refreshLetters();
+  const available = await targetEngine.refreshLetters();
   if (!available.includes(next)) throw new Error(`Drive ${next}: is already in use. Pick another one.`);
 
-  await engine.unmount();
+  await targetEngine.unmount();
   try {
-    await doMount(next);
+    await doMount(next, targetEngine, targetEngine.config);
   } catch (e) {
     try {
-      await doMount(current);
-      await engine.refreshLetters().catch(() => {});
+      await doMount(current, targetEngine, targetEngine.config);
+      await targetEngine.refreshLetters().catch(() => {});
     } catch (restoreError) {
       throw new Error(`Could not mount ${next}: (${e.message}). The previous drive ${current}: could not be restored: ${restoreError.message}`);
     }
     throw new Error(`Could not mount ${next}: (${e.message}). The drive was restored to ${current}:.`);
   }
-  await engine.refreshLetters().catch(() => {});
-  return engine.state();
-}));
+  await targetEngine.refreshLetters().catch(() => {});
+  return targetEngine.state();
+}
+ipcMain.handle('changeDriveLetter', wrap(changeMountedDriveLetter));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {
-  const ok = await instalarWinfsp();
+  const ok = await instalarWinfsp(engine);
   if (!ok) throw new Error('WinFsp was not installed. Try again and click "Yes" when Windows asks for permission.');
-  // estava no modo limitado: remonta no modo completo
-  if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
+  // Switch every active account drive from native mode to full mode after installation.
+  await Promise.all([...accountProfiles.values()].map(async (profile) => {
+    const accountEngine = profile.engine;
+    if (accountEngine.mounter.letter && accountEngine.mounter.mode !== 'rclone') {
+      const letter = accountEngine.mounter.letter;
+      await accountEngine.unmount();
+      await doMount(letter, accountEngine, profile.config);
+    }
+  }));
   return true;
 }));
 ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
-ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
+ipcMain.handle('letras', wrap(async () => {
+  const available = await engine.refreshLetters();
+  const reserved = new Set([...accountProfiles.values()].filter((p) => p.engine !== engine).map((p) => p.config.letter).filter(Boolean));
+  return available.filter((letter) => !reserved.has(letter));
+}));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('exportIndexBackup', wrap(async () => {
   const r = await dialog.showSaveDialog(win, { title: 'Export Tele2Drive index backup', defaultPath: 'Tele2Drive-index-backup.json', filters: [{ name: 'JSON backup', extensions: ['json'] }] });
@@ -350,7 +486,7 @@ ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
 ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
 ipcMain.handle('esquecerPasta', wrap((k) => engine.esquecerPasta(k)));
 ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
-ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
+ipcMain.handle('abrirDados', wrap(() => shell.openPath(engine.dataDir)));
 ipcMain.handle('validarChaveApi', wrap((id, hash) => validarChave(id, hash)));
 ipcMain.handle('salvarChaveApi', wrap((id, hash) => engine.setApiKey(id, hash)));
 ipcMain.handle('limparChaveApi', wrap(() => engine.clearApiKey()));
@@ -368,35 +504,53 @@ ipcMain.handle('opcoes', wrap(() => ({
   transferNotifications: config.transferNotifications === true,
   theme: config.theme === 'light' ? 'light' : 'dark',
   language: config.language === 'si' ? 'si' : 'en',
+  letter: config.letter || 'T',
   pastaCache: engine._pastaCache(),
   pastaCachePadrao: !config.pastaCache,
   portable: !!portableDir,
 })));
 ipcMain.handle('salvarOpcoes', wrap(async (o) => {
-  if ('autoMount' in o) config.autoMount = !!o.autoMount;
-  if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
-  if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('uploadLimitKBps' in o) engine.setUploadLimit(o.uploadLimitKBps);
-  if ('cacheMaxAgeDays' in o) engine.setCacheMaxAgeDays(o.cacheMaxAgeDays);
+  const targetEngine = engine;
+  const targetConfig = config;
+  let letterChanged = false;
+  if ('letter' in o) {
+    const letter = String(o.letter || '').trim().toUpperCase();
+    if (!/^[D-Z]$/.test(letter)) throw new Error('Choose a drive letter from D: to Z:.');
+    if (targetEngine.mounter.letter && targetEngine.mounter.letter !== letter) {
+      await changeMountedDriveLetter(letter, targetEngine);
+      letterChanged = true;
+    } else if (!targetEngine.mounter.letter) {
+      const reserved = [...accountProfiles.values()].find((p) => p.engine !== targetEngine && p.config.letter === letter);
+      if (reserved) throw new Error(`Drive ${letter}: is assigned to another Telegram account. Choose a different letter first.`);
+      const available = await targetEngine.refreshLetters();
+      if (!available.includes(letter)) throw new Error(`Drive ${letter}: is already in use. Pick another one.`);
+      targetConfig.letter = letter;
+    }
+  }
+  if ('autoMount' in o) targetConfig.autoMount = !!o.autoMount;
+  if ('cacheSizeGB' in o) targetEngine.setCacheSize(o.cacheSizeGB);
+  if ('miniaturas' in o) targetEngine.setMiniaturas(o.miniaturas);
+  if ('uploadLimitKBps' in o) targetEngine.setUploadLimit(o.uploadLimitKBps);
+  if ('cacheMaxAgeDays' in o) targetEngine.setCacheMaxAgeDays(o.cacheMaxAgeDays);
   if ('recycleBinDays' in o) {
-    config.recycleBinDays = Math.max(1, Math.min(365, Number(o.recycleBinDays) || 30));
-    await engine.purgeTrash();
+    targetConfig.recycleBinDays = Math.max(1, Math.min(365, Number(o.recycleBinDays) || 30));
+    await targetEngine.purgeTrash();
   }
-  if ('transferNotifications' in o) config.transferNotifications = !!o.transferNotifications;
-  if ('theme' in o) config.theme = o.theme === 'light' ? 'light' : 'dark';
-  if ('language' in o) config.language = o.language === 'si' ? 'si' : 'en';
+  if ('transferNotifications' in o) targetConfig.transferNotifications = !!o.transferNotifications;
+  if ('theme' in o) targetConfig.theme = o.theme === 'light' ? 'light' : 'dark';
+  if ('language' in o) targetConfig.language = o.language === 'si' ? 'si' : 'en';
   if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
-  saveConfig(config);
-  const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
+  targetEngine.saveConfig(targetConfig);
+  const remontar = targetEngine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
   if (remontar) {
-    const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
-    if (ocupado) return { remontar: 'depois' };
-    const L = engine.mounter.letter;
-    await engine.unmount();
-    await doMount(L);
-    return { remontar: 'feito' };
+    const ocupado = targetEngine.server && [...targetEngine.server.active.values()].some((a) => a.type === 'enviando');
+    if (ocupado) return { remontar: 'depois', letterChanged };
+    const L = targetEngine.mounter.letter;
+    await targetEngine.unmount();
+    await doMount(L, targetEngine, targetConfig);
+    return { remontar: 'feito', letterChanged };
   }
-  return true;
+  return { letterChanged };
 }));
 ipcMain.handle('escolherPastaCache', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Tele2Drive cache folder', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
@@ -422,10 +576,10 @@ ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
     } catch (e) {
       registrar(`update check failed: ${e.message}`);
       config.atualizacao = { ...(config.atualizacao || {}), checadoEm: Date.now() };
-      saveConfig(config);
+      engine.saveConfig(config);
       if (forcar) throw e;
     }
-    saveConfig(config);
+    engine.saveConfig(config);
   }
   const nova = atualizacao.avaliar({
     atual,
@@ -439,7 +593,7 @@ ipcMain.handle('verificarAtualizacao', wrap(async (forcar) => {
 ipcMain.handle('ignorarAtualizacao', wrap(async (versao) => {
   if (!atualizacao.parseVersao(versao)) throw new Error('Unknown version.');
   config.atualizacaoIgnorada = String(versao);
-  saveConfig(config);
+  engine.saveConfig(config);
   return true;
 }));
 

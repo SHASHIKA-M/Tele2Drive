@@ -6,7 +6,7 @@ on:
       tag:
         description: Existing release tag to build and attach assets to
         required: true
-        default: v0.13.6
+        default: v0.13.7
         type: string
 
 permissions:
@@ -132,7 +132,9 @@ jobs:
           - Updated app and README branding to SHASHIKA-M · Based on KINETIX-LAB; license notices remain intact.
           - Replaced the app and Windows executable icon with the premium Tele2Drive drive/upload mark.
           - Updated Windows copyright metadata and publish-script release text to SHASHIKA-M · Based on KINETIX-LAB.
-          - Added safe in-app drive-letter changes with transfer checks and recovery if remounting fails.
+          - Added safe in-app drive-letter changes with transfer checks and recovery if remounting fails; the default is T: and the preference is in Options.
+          - Added multiple Telegram account profiles with independent sessions, channels, indexes, caches, and drive letters (T:, U:, V: and onward).
+          - Saved account profiles reconnect and mount their assigned drives automatically at startup, unless auto-mount is disabled for that account.
           - Refined Drive-screen motion and interaction animations, including reduced-motion support.
 
           **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).

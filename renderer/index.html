@@ -19,6 +19,10 @@
     <button class="nav" data-tela="opcoes">Options</button>
     <button class="nav" data-tela="registro">Log</button>
   </nav>
+  <div class="account-controls">
+    <select id="accountSelect" aria-label="Telegram account"></select>
+    <button class="sec" id="btAddAccount" title="Connect another Telegram account">+ Account</button>
+  </div>
   <div class="usuario" id="usuario"></div>
 </header>
 
@@ -102,8 +106,6 @@
         <div class="numero"><b id="nModo">—</b><span>mode</span></div>
       </div>
       <div class="disco-acoes">
-        <label class="letra">Letter<select id="letra"></select></label>
-        <button class="sec oculto" id="btTrocarLetra">Change letter</button>
         <button class="prim" id="btMontar">Mount drive</button>
         <button class="sec oculto" id="btAbrir">Open in Explorer</button>
         <button class="sec oculto" id="btDesmontar">Unmount</button>
@@ -208,6 +210,9 @@
     <div class="cartao">
       <label class="chave"><input type="checkbox" id="optAutoMount"> Mount the drive automatically on startup</label>
       <label class="chave"><input type="checkbox" id="optAutoStart"> Start with Windows (minimized to the tray)</label>
+      <h2>Drive letter</h2>
+      <p class="dica">The default drive letter is T:. Change it here. If the drive is already mounted, saving will briefly remount it using the new letter.</p>
+      <label>Drive letter<select id="optDriveLetter"></select></label>
       <h2>Appearance &amp; notifications</h2>
       <div class="linha">
         <label>Theme<select id="optTheme"><option value="dark">Dark</option><option value="light">Light</option></select></label>

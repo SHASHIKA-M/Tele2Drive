@@ -32,8 +32,15 @@ const checks = {
     .every((k) => preload.includes(k)),
   'library/transfer IPC wired': ['pauseUploads', 'resumeUploads', 'cancelUpload', 'searchFiles', 'setFavorite', 'openDriveFile', 'restoreTrash', 'emptyTrash']
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
-  'drive-letter change wired': main.includes("ipcMain.handle('changeDriveLetter'") && preload.includes('changeDriveLetter:')
-    && stub.includes("'changeDriveLetter'") && htmlIds.has('btTrocarLetra') && js.includes("$('btTrocarLetra')"),
+  'drive-letter option wired': main.includes("ipcMain.handle('changeDriveLetter'") && main.includes('async function changeMountedDriveLetter(letter')
+    && preload.includes('changeDriveLetter:') && stub.includes("'changeDriveLetter'")
+    && htmlIds.has('optDriveLetter') && js.includes("$('optDriveLetter')") && main.includes("if ('letter' in o)"),
+  'drive-letter control is in Options, not Drive dashboard': !html.slice(html.indexOf('<section id="telaUnidade"'), html.indexOf('<section id="telaSync"')).includes('optDriveLetter')
+    && html.slice(html.indexOf('<section id="telaOpcoes"')).includes('optDriveLetter'),
+  'default drive letter is T': /this\.config\.letter\s*\|\|\s*'T'/.test(engine) && /letter:\s*config\.letter\s*\|\|\s*'T'/.test(main),
+  'multi-account controls and IPC wired': ['accountSelect', 'btAddAccount'].every((id) => htmlIds.has(id) && js.includes(`$('${id}')`))
+    && ['accounts', 'selectAccount', 'addAccount'].every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
+  'accounts keep separate profiles': main.includes('path.join(dataDir, \'accounts\', id)') && main.includes('await profile.engine.resume()') && main.includes('accountProfiles.values()'),
   'sync filters wired': /filter:\s*this\.config\.syncFilter/.test(engine) && /data-filter-category/.test(html),
   'recovery IPC wired': ['exportIndexBackup', 'importIndexBackup', 'verifyIntegrity', 'exportDiagnostics']
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
