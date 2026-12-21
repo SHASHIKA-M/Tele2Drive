@@ -42,6 +42,11 @@ const checks = {
     && ['accounts', 'selectAccount', 'addAccount'].every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
   'accounts keep separate profiles': main.includes('path.join(dataDir, \'accounts\', id)') && main.includes('await profile.engine.resume()') && main.includes('accountProfiles.values()'),
   'account drive-letter allocator imports freeLetters': /\{[^}]*\bfreeLetters\b[^}]*\} = require\('\.\/src\/mount'\)/.test(main) && main.includes('const available = await freeLetters();'),
+  'abandoned account profiles are cleaned up': main.includes('if (profile.pending) await removePendingAccount(profile.id)')
+    && main.includes('current && current.id !== target && current.pending')
+    && main.includes('PENDING_ACCOUNT_TTL_MS = 15 * 60 * 1000')
+    && main.includes('isUnconnectedAccountProfile(rawProfileConfig, profileConfig, unreadSession)')
+    && fs.existsSync(path.join(root, 'src', 'account-profile.js')),
   'sync filters wired': /filter:\s*this\.config\.syncFilter/.test(engine) && /data-filter-category/.test(html),
   'recovery IPC wired': ['exportIndexBackup', 'importIndexBackup', 'verifyIntegrity', 'exportDiagnostics']
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),

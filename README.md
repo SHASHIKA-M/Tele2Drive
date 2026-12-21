@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.13.8%20beta-2AABEE?style=for-the-badge" alt="Version 0.13.8 beta">
+  <img src="https://img.shields.io/badge/version-0.13.9%20beta-2AABEE?style=for-the-badge" alt="Version 0.13.9 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English%20%7C%20Sinhala-3DFF9A?style=for-the-badge" alt="English and Sinhala UI options">
 </p>
@@ -47,7 +47,7 @@ Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows
 - **Easy sign-in:** QR code (default) or phone number, with two-step verification support.
 - **Saved login:** signs in by itself on start and after a reboot; without internet it keeps retrying instead of losing the session.
 - **Drive in File Explorer:** drive letter of your choice, mounted automatically.
-- **Multiple Telegram accounts:** connect several accounts, each with its own login, private channel, index, cache and drive letter. Saved accounts reconnect at startup and auto-mount unless disabled in that account's settings.
+- **Multiple Telegram accounts:** connect several accounts, each with its own login, private channel, index, cache and drive letter. Saved accounts reconnect at startup and auto-mount unless disabled in that account's settings. Unfinished account setup is removed when you switch away, quit, restart, or leave it idle for 15 minutes.
 - **Direct upload, no filling up C:** files copied to the drive go straight to Telegram with no temporary copy and no disk cache. It can be slower, but it uses no local space. If you prefer the fast copy (and direct editing of files), turn on **Options › Cache on disk** and pick the cache size and folder, including on another disk. An optional combined upload speed limit lets you leave bandwidth free for other apps.
 - **Optional encryption:** enable it in Options and every file is encrypted on your PC (AES-256) before it goes to Telegram. Only a scrambled file with a random name remains there — nobody can open it, not even Telegram itself. It only opens through Tele2Drive, with your account and your password. Off by default.
 - **Sync schedule:** every 5 minutes up to once a day, or daily at a time you choose.
