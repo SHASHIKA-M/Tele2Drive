@@ -41,6 +41,7 @@ const checks = {
   'multi-account controls and IPC wired': ['accountSelect', 'btAddAccount'].every((id) => htmlIds.has(id) && js.includes(`$('${id}')`))
     && ['accounts', 'selectAccount', 'addAccount'].every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
   'accounts keep separate profiles': main.includes('path.join(dataDir, \'accounts\', id)') && main.includes('await profile.engine.resume()') && main.includes('accountProfiles.values()'),
+  'account drive-letter allocator imports freeLetters': /\{[^}]*\bfreeLetters\b[^}]*\} = require\('\.\/src\/mount'\)/.test(main) && main.includes('const available = await freeLetters();'),
   'sync filters wired': /filter:\s*this\.config\.syncFilter/.test(engine) && /data-filter-category/.test(html),
   'recovery IPC wired': ['exportIndexBackup', 'importIndexBackup', 'verifyIntegrity', 'exportDiagnostics']
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
