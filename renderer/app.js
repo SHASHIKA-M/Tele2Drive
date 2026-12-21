@@ -38,7 +38,7 @@ const siText = {
   'No size limit': 'ප්‍රමාණ සීමාවක් නැත', 'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
   'No files yet.': 'තවම ගොනු නැත.', 'Uploading': 'උඩුගත වෙමින්', 'Downloading': 'බාගත වෙමින්', 'Queued': 'පෝලිමේ', 'Paused': 'විරාම කර ඇත',
   'Disconnected': 'විසන්ධි වී ඇත', 'Ready to mount': 'සම්බන්ධ කිරීමට සූදානම්', 'Open in Explorer': 'Explorer හි විවෘත කරන්න',
-  'Mount drive': 'ඩ්‍රයිව් සම්බන්ධ කරන්න', 'Unmount': 'විසන්ධි කරන්න', 'Letter': 'අකුර', 'Open': 'විවෘත කරන්න'
+  'Mount drive': 'ඩ්‍රයිව් සම්බන්ධ කරන්න', 'Unmount': 'විසන්ධි කරන්න', 'Letter': 'අකුර', 'Change letter': 'අකුර වෙනස් කරන්න', 'Open': 'විවෘත කරන්න'
 
 };
 function setLanguage(locale) {
@@ -248,15 +248,20 @@ function render(s) {
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
-  $('letra').disabled = !!m;
   const sel = $('letra');
+  sel.disabled = !logado;
   const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
-  const atual = m ? m.letter : (sel.value || s.letter);
+  const atual = m ? (letras.includes(sel.value) ? sel.value : m.letter) : (sel.value || s.letter);
   if (sel.dataset.l !== letras.join()) {
     sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
     sel.dataset.l = letras.join();
   }
   sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
+  const btTrocarLetra = $('btTrocarLetra');
+  const letraPendente = !!m && sel.value !== m.letter;
+  btTrocarLetra.classList.toggle('oculto', !letraPendente);
+  btTrocarLetra.disabled = !letraPendente || (s.activity || []).length > 0;
+  btTrocarLetra.title = (s.activity || []).length ? 'Wait for active transfers to finish before changing the drive letter.' : '';
   $('nArq').textContent = s.stats.files.toLocaleString('en-US');
   $('nPastas').textContent = s.stats.dirs.toLocaleString('en-US');
   $('nUso').textContent = fmt(s.stats.bytes);
@@ -353,6 +358,14 @@ $('btMontar').onclick = async () => {
   toast('Mounting the drive...');
   if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Drive mounted! Open File Explorer.');
 };
+$('btTrocarLetra').onclick = async () => {
+  const mounted = estado && estado.mounted;
+  const next = $('letra').value;
+  if (!mounted || !next || next === mounted.letter) return;
+  if ((estado.activity || []).length) return toast('Wait for active transfers to finish before changing the drive letter.', true);
+  if (!confirm(`Change the drive from ${mounted.letter}: to ${next}:? Close files open from this drive first. It will briefly unmount and remount.`)) return;
+  if (await chamar($('btTrocarLetra'), 'changeDriveLetter', next)) toast(`Drive letter changed to ${next}:.`);
+};
 $('btAbrir').onclick = () => api.abrirUnidade();
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };
 $('btWinfsp').onclick = async () => { toast('Installing WinFsp... confirm the Windows prompt.'); if (await chamar($('btWinfsp'), 'instalarWinfsp')) toast('WinFsp installed! The drive now accepts files of any size.'); };
@@ -363,6 +376,7 @@ $('btEmptyTrash').onclick = async () => { if (confirm('Permanently delete everyt
 $('btPauseUploads').onclick = async () => { if (await chamar($('btPauseUploads'), 'pauseUploads')) toast('Uploads paused.'); };
 $('btResumeUploads').onclick = async () => { if (await chamar($('btResumeUploads'), 'resumeUploads')) toast('Uploads resumed.'); };
 $('letra').addEventListener('focus', () => api.letras());
+$('letra').addEventListener('change', () => { if (estado) render(estado); });
 
 let pastaCacheEscolhida; // undefined = unchanged; '' = default
 const modoEscolhido = () => (document.querySelector('input[name=modoEnvio]:checked') || {}).value || 'direto';

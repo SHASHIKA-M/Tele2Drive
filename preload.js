@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   emptyTrash: call('emptyTrash'),
   aoErro: (fn) => ipcRenderer.on('erro', (_e, m) => fn(m)),
   montar: call('montar'),
+  changeDriveLetter: call('changeDriveLetter'),
   desmontar: call('desmontar'),
   instalarWinfsp: call('instalarWinfsp'),
   abrirUnidade: call('abrirUnidade'),

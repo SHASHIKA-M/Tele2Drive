@@ -270,6 +270,36 @@ ipcMain.handle('openDriveFile', wrap((p) => shell.openPath(engine.driveFilePath(
 ipcMain.handle('restoreTrash', wrap((id) => engine.restoreTrash(id)));
 ipcMain.handle('emptyTrash', wrap((id) => engine.emptyTrash(id)));
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
+ipcMain.handle('changeDriveLetter', wrap(async (letter) => {
+  const current = engine.mounter.letter;
+  if (!current) throw new Error('Mount the drive before changing its letter.');
+  const next = String(letter || '').trim().toUpperCase();
+  if (!/^[D-Z]$/.test(next)) throw new Error('Choose a drive letter from D: to Z:.');
+  if (next === current) return engine.state();
+
+  const mini = engine.miniaturas && engine.miniaturas.atual ? engine.miniaturas.atual.split('/').pop() : null;
+  const busy = engine.server && [...engine.server.active.values()].some((a) =>
+    ['enviando', 'queued'].includes(a.type) || (a.type === 'baixando' && a.name !== mini));
+  if (busy) throw new Error('Finish active transfers before changing the drive letter.');
+
+  const available = await engine.refreshLetters();
+  if (!available.includes(next)) throw new Error(`Drive ${next}: is already in use. Pick another one.`);
+
+  await engine.unmount();
+  try {
+    await doMount(next);
+  } catch (e) {
+    try {
+      await doMount(current);
+      await engine.refreshLetters().catch(() => {});
+    } catch (restoreError) {
+      throw new Error(`Could not mount ${next}: (${e.message}). The previous drive ${current}: could not be restored: ${restoreError.message}`);
+    }
+    throw new Error(`Could not mount ${next}: (${e.message}). The drive was restored to ${current}:.`);
+  }
+  await engine.refreshLetters().catch(() => {});
+  return engine.state();
+}));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {
   const ok = await instalarWinfsp();
