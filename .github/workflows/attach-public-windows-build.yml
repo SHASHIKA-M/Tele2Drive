@@ -6,7 +6,7 @@ on:
       tag:
         description: Existing release tag to build and attach assets to
         required: true
-        default: v0.13.9
+        default: v0.14.0
         type: string
 
 permissions:
@@ -138,6 +138,10 @@ jobs:
           - Fixed account creation's drive-letter lookup so adding another account works correctly.
           - Automatically removes unfinished account profiles when you leave setup, quit, restart, or leave setup idle for 15 minutes; linked accounts are kept.
           - Refined Drive-screen motion and interaction animations, including reduced-motion support.
+          - Added a multipart Archive Center with safe optional extraction through installed 7-Zip or WinRAR.
+          - Added bounded Telegram byte-range caching, shared in-flight reads, cancellation of queued/retry reads, and subtitle sidecar categorization.
+          - Added persisted glass intensity controls, including a blur-free performance preset and an opaque blur fallback.
+          - Improved Drive dashboard hierarchy, small-window navigation/account controls, loading/error feedback, and keyboard/screen-reader accessibility.
 
           **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).
           Verify with `SHA256SUMS.txt`. These public builds require the user to enter their own Telegram API key.

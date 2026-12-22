@@ -13,6 +13,7 @@ const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
+const { catalog: archiveCatalog, ExtractionJobs, findExtractor } = require('./archives');
 const cifra = require('./cifra');
 
 function normalizaTelefone(p) {
@@ -59,8 +60,11 @@ class Engine {
     this._backingUp = false;
     this._integrityCheck = null;
     this._integrityBusy = false;
-    this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
+    this.index.onChange = () => { this._archiveCatalogRev = -1; this._scheduleBackup(); this._emit(); };
     this.pastas = new Pastas(this);
+    this.archiveJobs = new ExtractionJobs({ onChange: () => this._emit() });
+    this._archiveCatalogRev = -1;
+    this._archiveCatalogCache = [];
   }
 
   /** Onde ficam os caches (padrão: pasta de dados; a pessoa pode escolher outro disco em Opções). */
@@ -72,6 +76,14 @@ class Engine {
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
   _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
+
+  _archiveCatalog() {
+    if (this._archiveCatalogRev !== this.index.rev) {
+      this._archiveCatalogCache = archiveCatalog([...this.index.nodes.values()].filter((n) => n.type === 'file'));
+      this._archiveCatalogRev = this.index.rev;
+    }
+    return this._archiveCatalogCache;
+  }
 
   state() {
     const s = this.index.stats();
@@ -89,6 +101,7 @@ class Engine {
       status: this.status,
       theme: this.config.theme === 'light' ? 'light' : 'dark',
       language: this.config.language === 'si' ? 'si' : 'en',
+      glass: ['low', 'balanced', 'high', 'off'].includes(this.config.glass) ? this.config.glass : 'balanced',
       semRede: !!this._semRede,
       user: this.user,
       hasApi: !!this._api(),
@@ -122,6 +135,9 @@ class Engine {
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
       miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },
+      archives: this._archiveCatalog(),
+      archiveJobs: [...this.archiveJobs.jobs.values()].map((j) => ({ ...j })),
+      rangeCache: this.tg && typeof this.tg.readCacheInfo === 'function' ? this.tg.readCacheInfo() : null,
     };
   }
 
@@ -802,6 +818,33 @@ class Engine {
     return `${this.mounter.letter}:\\${node.path.slice(1).replace(/\//g, '\\')}`;
   }
 
+  async archiveCenter() {
+    return { extractor: await findExtractor(), archives: this._archiveCatalog(), jobs: [...this.archiveJobs.jobs.values()].map((j) => ({ ...j })) };
+  }
+
+  async extractArchive(indexPath, destination) {
+    if (typeof indexPath !== 'string' || !indexPath.startsWith('/') || norm(indexPath) !== indexPath) throw new Error('Archive path is invalid.');
+    const p = indexPath;
+    const group = this._archiveCatalog().find((g) => g.parts.some((part) => part.path === p));
+    if (!group) throw new Error('That archive is no longer in the indexed drive.');
+    if (!group.complete) throw new Error(`The archive set has missing volume(s): ${group.missingVolumes.join(', ')}.`);
+    if (!this.mounter.letter) throw new Error('Mount the drive before extracting an archive.');
+    if (typeof destination !== 'string' || !destination.trim()) throw new Error('Choose a valid local destination folder.');
+    const target = path.resolve(destination);
+    if (!path.isAbsolute(target)) throw new Error('Choose a valid local destination folder.');
+    const st = await fs.promises.stat(target).catch(() => null);
+    if (!st || !st.isDirectory()) throw new Error('The extraction destination must be an existing folder.');
+    if (process.platform === 'win32' && target.slice(0, 2).toUpperCase() === `${this.mounter.letter}:`.toUpperCase()) throw new Error('Choose a local destination outside the Tele2Drive mounted volume.');
+    const extractor = await findExtractor();
+    if (!extractor) throw new Error('Install 7-Zip or WinRAR before starting an extraction.');
+    return this.archiveJobs.start(this.driveFilePath(p), target, extractor);
+  }
+
+  cancelArchiveJob(id) {
+    if (!this.archiveJobs.cancel(String(id))) throw new Error('That extraction is no longer running.');
+    return true;
+  }
+
   async restoreTrash(id) {
     const p = recycleBin.restore(this.index, id);
     const linked = this.pastas.entrada(p);
@@ -953,6 +996,7 @@ class Engine {
 
   async shutdown() {
     this._pararTimers();
+    this.archiveJobs.close();
     this.miniaturas.parar();
     await this.mounter.unmount().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }

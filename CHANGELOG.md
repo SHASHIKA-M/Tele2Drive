@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+## 0.14.0 beta
+
+- Added an Archive Center that detects and groups common multipart RAR, split 7-Zip, and split ZIP names without duplicating indexed Telegram files.
+- Added optional 7-Zip/WinRAR extraction jobs that preflight member paths, avoid overwriting destination files, read archives through the mounted drive and write to a user-selected local folder, with progress, cancellation, and surfaced tool errors.
+- Added visible missing-volume sequence warnings, plus bounded per-account RAM range caching, exact-offset request sharing, and client-disconnect cancellation of future/retry range reads.
+- Kept newly synced subtitle sidecars beside videos and added their WebDAV content types.
+- Added persisted Glass intensity options, including a blur-free performance setting and opaque fallback surfaces for unsupported blur.
+- Improved Drive dashboard grouping, responsive account/navigation controls, search feedback, keyboard focus visibility, and screen-reader status announcements.
+
 ## 0.13.5 beta
 
 - Updated Windows copyright metadata and generated release notes to SHASHIKA-M · Based on KINETIX-LAB.

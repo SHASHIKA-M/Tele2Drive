@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.13.9%20beta-2AABEE?style=for-the-badge" alt="Version 0.13.9 beta">
+  <img src="https://img.shields.io/badge/version-0.14.0%20beta-2AABEE?style=for-the-badge" alt="Version 0.14.0 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English%20%7C%20Sinhala-3DFF9A?style=for-the-badge" alt="English and Sinhala UI options">
 </p>
@@ -194,6 +194,7 @@ Build notes, the differences against upstream and the known limitations are in [
 | `main.js`, `preload.js` | Electron main process, tray and the safe bridge to the UI |
 | `renderer/` | interface (HTML, CSS, JS) |
 | `src/engine.js` | ties everything together: login, index, server, mount, sync |
+| `src/archives.js` | read-only multipart archive catalog and safe extraction-job launching |
 | `src/telegram.js` | Telegram connection (GramJS), chunked upload/download, preview cache |
 | `src/webdav.js` | local WebDAV server the drive talks to |
 | `src/index-store.js` | index of folders and files |
@@ -202,10 +203,20 @@ Build notes, the differences against upstream and the known limitations are in [
 | `src/previas.js`, `src/miniaturas.js` | load cache and icon/thumbnail pre-loader |
 | `src/cifra.js` | optional file encryption (password key vault, AES-256) |
 | `src/chave-api.js` | reads/writes the embedded Telegram app key |
-| `test/` | automated tests (`npm test`) |
+| `test/` | automated tests (`npm test`), including generated archive-security fixtures and optional installed-extractor integration |
 | `build/` | icon generator, installer script (WinFsp), key writer, verification helpers |
 
 Important code rule: never use `fs.*Sync` on drive letters inside the main process. It serves the drive's files itself, and a synchronous call freezes everything. Use `fs.promises`.
+
+Media files continue to stream through WebDAV HTTP byte ranges; a per-account 32 MiB LRU caches hot chunks in RAM and concurrent requests for the same offset share a Telegram fetch, while rclone uses bounded read-ahead and its existing configurable full-cache size/age settings. Closing a client stops queuing future chunks and cancels retry waits (a Telegram request already in flight may still finish). Preview prefetch stores selected head/tail regions. Common subtitle sidecars (`.srt`, `.ass`, `.ssa`, `.vtt`, `.sub`, `.idx`) are categorized alongside videos when newly imported from Telegram so compatible Windows players can locate matching names in the same folder. Existing indexed subtitle paths are left untouched.
+
+## Archive Center (beta)
+
+Tele2Drive detects common multipart RAR (`.partNN.rar` and `.rar` + `.r00`), split 7-Zip (`.7z.001`) and split ZIP (`.zNN` + `.zip`, `.zip.001`) naming patterns in the current index. The Archive Center groups the original indexed files for display only; it does not create duplicate files or virtual archive folders. Gaps in visible volume numbering are flagged and block extraction; a missing trailing volume may only be reported by the extractor when it checks the set.
+
+Install 7-Zip or WinRAR to use **Extract…**. Tele2Drive launches the installed command-line tool with argument arrays (not through a shell), reads the archive from its mounted drive path, and asks you to select an existing local destination folder. This uses the existing WebDAV byte-range path through rclone/WinFsp; the archive feature does not create a complete local staging copy. The separately configurable rclone full-cache mode can cache reads using its existing configured maximum size/age. Extractor support depends on that tool's format/split-volume support. Jobs show process status and can be cancelled; extractor exit errors are surfaced. Existing files at the destination are not overwritten. Encrypted archive passwords are not forwarded or stored by Tele2Drive. Use current trusted extractor versions and only open archives you trust.
+
+The archive UI requires the drive to be mounted and 7-Zip or WinRAR to be installed. It does not claim cryptographic archive verification: integrity checks remain the archive tool's responsibility, while Tele2Drive's existing SHA-256 verification covers only files that have those recorded checksums.
 
 ## Security and privacy
 
