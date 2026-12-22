@@ -129,8 +129,8 @@ jobs:
           ## Tele2Drive {VERSION} beta
 
           - Added measured main-process/system CPU and memory trends, per-account upload/read throughput, WebDAV request latency and cache-eviction analytics.
-          - Added adaptive per-account read, upload and optional prefetch concurrency with Performance, Balanced, Data Saver, Low memory and Custom profiles; active foreground reads are not cancelled.
-          - Added a Low memory profile that bounds per-account RAM read and message metadata caches and suppresses optional background reads/prefetch.
+          - Added adaptive per-account read, upload and optional prefetch concurrency with Performance, Balanced, Data Saver, Low RAM & CPU and Custom profiles; active foreground reads are not cancelled.
+          - Added a Low RAM & CPU profile that bounds per-account RAM read and message metadata caches, suppresses optional background reads/prefetch and thumbnail preloading, and limits new parallel work.
           - Added safe saved-session reconnect backoff, account-local upload journaling, and manual verification state for crash-interrupted transfers.
           - Added bounded, categorized and pattern-redacted logs plus expanded privacy-conscious diagnostics.
           - Improved WebDAV byte ranges, conditional metadata and deferred deletion while active reads are in progress.

@@ -45,18 +45,23 @@ const { Engine } = require('../src/engine');
   assert.strictEqual(meta._msgCache.has('message-0'), false, 'oldest metadata is evicted first');
   assert.strictEqual(meta.readCacheInfo().messageLimit, 32);
   let applied;
-  const policyEngine = { tg: { setResourceLimits: (limits) => { applied = limits; } }, server: { maxConcurrentUploads: 2 }, _resourceProfile: () => 'balanced', _resourcePressure: 'normal', _pressureRelaxCount: 0 };
+  const policyEngine = { tg: { setResourceLimits: (limits) => { applied = limits; } }, server: { maxConcurrentUploads: 2 }, _syncThumbnailPolicy() {}, _resourceProfile: () => 'balanced', _resourcePressure: 'normal', _pressureRelaxCount: 0 };
   Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 95, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
   assert.strictEqual(applied.readActive, 4, 'high CPU pressure reduces new work, not active operations');
   assert.strictEqual(applied.readBackground, 0);
   assert.strictEqual(policyEngine.server.maxConcurrentUploads, 1);
-  let lowLimits;
-  const lowMemoryEngine = { tg: { setResourceLimits: (limits) => { lowLimits = limits; } }, server: { maxConcurrentUploads: 2 }, _resourceProfile: () => 'low-memory', _resourcePressure: 'normal', _pressureRelaxCount: 0 };
+  let lowLimits, lowProfile = 'low-memory', thumbnailStops = 0, thumbnailStarts = 0;
+  const thumbnailHelper = { ativo: true, parar() { this.ativo = false; thumbnailStops++; }, iniciar() { this.ativo = true; thumbnailStarts++; } };
+  const lowMemoryEngine = { tg: { setResourceLimits: (limits) => { lowLimits = limits; } }, server: { maxConcurrentUploads: 2 }, _syncThumbnailPolicy: Engine.prototype._syncThumbnailPolicy, mounter: { mode: 'rclone' }, miniaturas: thumbnailHelper, config: { miniaturas: true }, _resourceProfile: () => lowProfile, _resourcePressure: 'normal', _pressureRelaxCount: 0 };
   Engine.prototype._applyResourcePolicy.call(lowMemoryEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
   assert.deepStrictEqual({ readActive: lowLimits.readActive, readBackground: lowLimits.readBackground, ramCacheBytes: lowLimits.ramCacheBytes, messageCacheEntries: lowLimits.messageCacheEntries, prefetchEnabled: lowLimits.prefetchEnabled }, {
     readActive: 2, readBackground: 0, ramCacheBytes: 4 * 1024 * 1024, messageCacheEntries: 64, prefetchEnabled: false,
   }, 'low-memory profile applies bounded per-account RAM caches and disables optional background reads');
   assert.strictEqual(lowMemoryEngine.server.maxConcurrentUploads, 1);
+  assert.strictEqual(thumbnailStops, 1, 'low-memory profile pauses optional thumbnail generation');
+  lowProfile = 'balanced';
+  Engine.prototype._syncThumbnailPolicy.call(lowMemoryEngine);
+  assert.strictEqual(thumbnailStarts, 1, 'thumbnail generation resumes when leaving low-memory profile');
   for (let i = 0; i < 2; i++) Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
   assert.strictEqual(policyEngine._resourcePressure, 'high', 'resource relief waits for sustained low-pressure samples to avoid oscillation');
   Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
