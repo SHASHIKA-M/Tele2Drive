@@ -137,6 +137,7 @@ jobs:
           - Added bounded Telegram byte-range caching, shared in-flight reads, cancellation of obsolete prefetch, and subtitle sidecar categorization.
           - Kept multiple Telegram account profiles isolated, with independent sessions, indexes, caches and drive letters.
           - Polished the Options Drive letter selector and widened the Archive Center filter input.
+          - Limited thumbnail preparation to opened folders, with small batches and retries for failed generations.
           - Updated the app to SHASHIKA-M · Based on KINETIX-LAB; original-program attribution and license notices remain intact.
 
           **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).
