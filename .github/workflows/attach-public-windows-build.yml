@@ -6,7 +6,7 @@ on:
       tag:
         description: Existing release tag to build and attach assets to
         required: true
-        default: v0.14.0
+        default: v0.15.0
         type: string
 
 permissions:
@@ -123,28 +123,20 @@ jobs:
           $notes = @'
           ## Tele2Drive {VERSION} beta
 
-          - Added SHA-256 integrity verification and local index backup/merge recovery.
-          - Added a bounded upload queue, safer multi-computer conflict copies, and diagnostics export.
-          - Storage overview now starts with the latest file and can expand to show more.
-          - Update checks offer the matching installer or portable executable for newer releases.
-          - Updated Windows application publisher metadata to SHASHIKA-M; original-program attribution remains in place.
-          - Refreshed the Drive screen with a responsive premium dashboard and one-item initial file lists with See more controls.
-          - Updated app and README branding to SHASHIKA-M · Based on KINETIX-LAB; license notices remain intact.
-          - Replaced the app and Windows executable icon with the premium Tele2Drive drive/upload mark.
-          - Updated Windows copyright metadata and publish-script release text to SHASHIKA-M · Based on KINETIX-LAB.
-          - Added safe in-app drive-letter changes with transfer checks and recovery if remounting fails; the default is T: and the preference is in Options.
-          - Added multiple Telegram account profiles with independent sessions, channels, indexes, caches, and drive letters (T:, U:, V: and onward).
-          - Saved profiles reconnect and mount their assigned drives automatically at startup, unless auto-mount is disabled for that account.
-          - Fixed account creation's drive-letter lookup so adding another account works correctly.
-          - Automatically removes unfinished account profiles when you leave setup, quit, restart, or leave setup idle for 15 minutes; linked accounts are kept.
-          - Refined Drive-screen motion and interaction animations, including reduced-motion support.
-          - Added a multipart Archive Center with safe optional extraction through installed 7-Zip or WinRAR.
-          - Added bounded Telegram byte-range caching, shared in-flight reads, cancellation of queued/retry reads, and subtitle sidecar categorization.
-          - Added persisted glass intensity controls, including a blur-free performance preset and an opaque blur fallback.
-          - Improved Drive dashboard hierarchy, small-window navigation/account controls, loading/error feedback, and keyboard/screen-reader accessibility.
+          - Added measured main-process/system CPU and memory trends, per-account upload/read throughput, WebDAV request latency and cache-eviction analytics.
+          - Added adaptive per-account read, upload and optional prefetch concurrency with Performance, Balanced, Data Saver and Custom profiles; active foreground reads are not cancelled.
+          - Added safe saved-session reconnect backoff, account-local upload journaling, and manual verification state for crash-interrupted transfers.
+          - Added bounded, categorized and pattern-redacted logs plus expanded privacy-conscious diagnostics.
+          - Improved WebDAV byte ranges, conditional metadata and deferred deletion while active reads are in progress.
+          - Added safer archive preflight, isolated extraction output, pause/resume/cancel controls and measured archive read totals.
+          - Added bounded Telegram byte-range caching, shared in-flight reads, cancellation of obsolete prefetch, and subtitle sidecar categorization.
+          - Kept multiple Telegram account profiles isolated, with independent sessions, indexes, caches and drive letters.
+          - Updated the app to SHASHIKA-M · Based on KINETIX-LAB; original-program attribution and license notices remain intact.
 
           **Downloads:** `Tele2Drive-Public-Setup.exe` (installer), `Tele2Drive-Public-Portable.exe` (portable build).
           Verify with `SHA256SUMS.txt`. These public builds require the user to enter their own Telegram API key.
+          Global cross-account bandwidth caps, download throttling, Windows open-handle counters and separate archive-worker CPU attribution are not available in this release.
+
           '@
           $notes = $notes.Replace('{VERSION}', $version)
           gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --notes $notes

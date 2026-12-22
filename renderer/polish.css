@@ -87,3 +87,12 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .58; }
   .usuario { order: 3; flex: 1 1 100%; max-width: none; text-align: left; margin-left: 38px; }
   nav { order: 4; }
 }
+
+.archive-search { display:flex; align-items:center; gap:12px; max-width:640px; }
+.archive-search span { color:var(--suave); font-weight:600; flex:none; }
+.archive-search input { flex:1; min-width:0; }
+.archive-more { align-self:flex-start; margin-top:4px; }
+.archive-list.expanded { max-height:78vh; max-height:min(78vh, 900px); overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; padding-right:8px; }
+@media (max-width:520px) {
+  .archive-search { align-items:stretch; flex-direction:column; gap:5px; }
+}

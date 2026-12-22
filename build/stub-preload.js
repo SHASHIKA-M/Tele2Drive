@@ -4,7 +4,7 @@ const { contextBridge } = require('electron');
 
 const canais = [
   'estado', 'accounts', 'selectAccount', 'addAccount', 'enviarCodigo', 'entrar', 'senha', 'qrIniciar', 'qrCancelar', 'pararReconexao',
-  'limparPrevias', 'pauseUploads', 'resumeUploads', 'cancelUpload', 'searchFiles', 'setFavorite', 'openDriveFile', 'restoreTrash', 'emptyTrash',
+  'limparPrevias', 'pauseUploads', 'resumeUploads', 'cancelUpload', 'searchFiles', 'setFavorite', 'openDriveFile', 'archiveCenter', 'extractArchive', 'testArchive', 'pauseArchiveJob', 'resumeArchiveJob', 'cancelArchiveJob', 'restoreTrash', 'emptyTrash',
   'montar', 'changeDriveLetter', 'desmontar', 'instalarWinfsp', 'abrirUnidade', 'letras', 'backup', 'exportIndexBackup', 'importIndexBackup', 'verifyIntegrity', 'exportDiagnostics',
   'conversas', 'salvarSync', 'sincronizar', 'buscarMudancas', 'reativarPasta', 'esquecerPasta',
   'sair', 'abrirDados', 'opcoes', 'salvarOpcoes', 'escolherPastaCache', 'validarChaveApi',

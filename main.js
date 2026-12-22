@@ -479,6 +479,9 @@ ipcMain.handle('extractArchive', wrap(async (p) => {
   if (r.canceled || !r.filePaths[0]) return null;
   return engine.extractArchive(p, r.filePaths[0]);
 }));
+ipcMain.handle('testArchive', wrap((p) => engine.testArchive(p)));
+ipcMain.handle('pauseArchiveJob', wrap((id) => engine.pauseArchiveJob(id)));
+ipcMain.handle('resumeArchiveJob', wrap((id) => engine.resumeArchiveJob(id)));
 ipcMain.handle('cancelArchiveJob', wrap((id) => engine.cancelArchiveJob(id)));
 ipcMain.handle('restoreTrash', wrap((id) => engine.restoreTrash(id)));
 ipcMain.handle('emptyTrash', wrap((id) => engine.emptyTrash(id)));
@@ -561,6 +564,11 @@ ipcMain.handle('exportDiagnostics', wrap(async () => {
   const d = engine.diagnostics();
   // Deliberately exclude account identifiers, API credentials, session tokens, file paths, and log lines.
   delete d.recentLog;
+  if (d.health) delete d.health.lastTelegramError;
+  if (d.operationJournal) delete d.operationJournal.recent;
+  if (d.performance && d.performance.webdav && Array.isArray(d.performance.webdav.files)) {
+    d.performance.webdav.files = d.performance.webdav.files.map(({ path: _path, ...safeFile }) => safeFile);
+  }
   if (d.integrityCheck) {
     const { currentPath, issues, ...safeCheck } = d.integrityCheck;
     d.integrityCheck = { ...safeCheck, issueCount: (issues || []).length };
@@ -589,6 +597,7 @@ ipcMain.handle('opcoes', wrap(() => ({
   miniaturas: config.miniaturas !== false,
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
   uploadLimitKBps: engine._limiteUploadKBps(),
+  resourceProfile: engine._resourceProfile(),
   cachePreviasMB: engine._limitePrevias(),
   cacheMaxAgeDays: engine._cacheMaxAgeDays(),
   recycleBinDays: Math.max(1, Math.min(365, Number(config.recycleBinDays) || 30)),
@@ -623,6 +632,7 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('cacheSizeGB' in o) targetEngine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) targetEngine.setMiniaturas(o.miniaturas);
   if ('uploadLimitKBps' in o) targetEngine.setUploadLimit(o.uploadLimitKBps);
+  if ('resourceProfile' in o) targetEngine.setResourceProfile(o.resourceProfile);
   if ('cacheMaxAgeDays' in o) targetEngine.setCacheMaxAgeDays(o.cacheMaxAgeDays);
   if ('recycleBinDays' in o) {
     targetConfig.recycleBinDays = Math.max(1, Math.min(365, Number(o.recycleBinDays) || 30));

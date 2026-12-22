@@ -32,6 +32,9 @@ const checks = {
     .every((k) => preload.includes(k)),
   'library/transfer IPC wired': ['pauseUploads', 'resumeUploads', 'cancelUpload', 'searchFiles', 'setFavorite', 'openDriveFile', 'restoreTrash', 'emptyTrash']
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
+  'archive job IPC wired': ['archiveCenter', 'extractArchive', 'testArchive', 'pauseArchiveJob', 'resumeArchiveJob', 'cancelArchiveJob']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`))
+    && ['pauseArchiveJob', 'resumeArchiveJob', 'cancelArchiveJob'].every((k) => engine.includes(`${k}(id)`)),
   'drive-letter option wired': main.includes("ipcMain.handle('changeDriveLetter'") && main.includes('async function changeMountedDriveLetter(letter')
     && preload.includes('changeDriveLetter:') && stub.includes("'changeDriveLetter'")
     && htmlIds.has('optDriveLetter') && js.includes("$('optDriveLetter')") && main.includes("if ('letter' in o)"),
@@ -52,6 +55,12 @@ const checks = {
     .every((k) => main.includes(`ipcMain.handle('${k}'`) && preload.includes(`${k}:`) && stub.includes(`'${k}'`)),
   'recovery controls exist': ['btExportIndex', 'btImportIndex', 'btVerifyIntegrity', 'btExportDiagnostics', 'diagnostics', 'integrityIssues', 'syncConflicts']
     .every((id) => htmlIds.has(id) && js.includes(`$('${id}')`)),
+  'performance profiles wired': htmlIds.has('optResourceProfile') && js.includes("$('optResourceProfile')")
+    && main.includes('resourceProfile: engine._resourceProfile()') && main.includes("if ('resourceProfile' in o)")
+    && engine.includes('setResourceProfile(profile)'),
+  'measured performance charts wired': ['performanceSummary', 'performanceCpuChart', 'performanceMemoryChart', 'performanceNetworkChart', 'performanceActivitySummary']
+    .every((id) => htmlIds.has(id) && js.includes(`$('${id}')`))
+    && fs.existsSync(path.join(root, 'src', 'performance-monitor.js')),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

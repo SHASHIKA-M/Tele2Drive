@@ -60,19 +60,25 @@ async function waitJob(manager, id) {
     let job = await manager.start(archive, destination, extractor);
     job = await waitJob(manager, job.id);
     assert.strictEqual(job.status, 'completed', job.error || 'valid fixture should extract');
-    assert.strictEqual(fs.readFileSync(path.join(destination, 'folder', 'media.txt'), 'utf8'), 'remote-range fixture');
-    assert.strictEqual(fs.readFileSync(path.join(destination, 'folder', 'media.srt'), 'utf8'), 'subtitle sidecar');
+    assert.strictEqual(job.outputBytes, Buffer.byteLength('remote-range fixture') + Buffer.byteLength('subtitle sidecar'), 'output byte telemetry is measured from extracted files');
+    const firstOutput = job.outputDirectory;
+    assert.strictEqual(fs.readFileSync(path.join(firstOutput, 'folder', 'media.txt'), 'utf8'), 'remote-range fixture');
+    assert.strictEqual(fs.readFileSync(path.join(firstOutput, 'folder', 'media.srt'), 'utf8'), 'subtitle sidecar');
 
-    // Existing files are intentionally preserved by the extraction switches.
-    fs.writeFileSync(path.join(destination, 'folder', 'media.txt'), 'keep existing');
+    // Every job gets an isolated output folder, so a second extraction leaves prior files untouched.
+    fs.writeFileSync(path.join(firstOutput, 'folder', 'media.txt'), 'keep existing');
     job = await manager.start(archive, destination, extractor);
     job = await waitJob(manager, job.id);
     assert.strictEqual(job.status, 'completed', job.error || 'second extraction should complete');
-    assert.strictEqual(fs.readFileSync(path.join(destination, 'folder', 'media.txt'), 'utf8'), 'keep existing');
+    assert.notStrictEqual(job.outputDirectory, firstOutput);
+    assert.strictEqual(fs.readFileSync(path.join(firstOutput, 'folder', 'media.txt'), 'utf8'), 'keep existing');
+    assert.strictEqual(fs.readFileSync(path.join(job.outputDirectory, 'folder', 'media.txt'), 'utf8'), 'remote-range fixture');
 
     const malicious = path.join(root, 'traversal.zip');
+    const maliciousDestination = path.join(root, 'malicious-output');
+    fs.mkdirSync(maliciousDestination);
     fs.writeFileSync(malicious, makeZip([['../escaped.txt', 'must not be written']]));
-    job = await manager.start(malicious, path.join(root, 'malicious-output'), extractor);
+    job = await manager.start(malicious, maliciousDestination, extractor);
     job = await waitJob(manager, job.id);
     assert.strictEqual(job.status, 'failed', 'traversal archive must fail preflight');
     assert.strictEqual(fs.existsSync(path.join(root, 'escaped.txt')), false);

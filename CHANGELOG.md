@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 beta
+
+- Added measured CPU/system memory trends, per-account bandwidth history, WebDAV request latency/access-pattern counters, Telegram request/cache telemetry, and adaptive per-account read/prefetch/upload concurrency with configurable resource profiles. Pressure-based scheduling preserves active foreground I/O; global cross-account bandwidth/download caps and Windows handle/worker CPU attribution are not implemented.
+- Added account-local durable tracking for streamed uploads, explicit interrupted-upload review state without automatic replay, capped jittered saved-session reconnect delays, bounded categorized/redacted in-memory logs, and diagnostics for observed service health. Journal persistence failures stop uploads before Telegram transfer; Windows/WinFsp accessibility is still not probed. General RPC scheduling, automatic drive reconnect, index repair, and broad crash-consistent sync journaling remain out of scope/unimplemented.
+- Improved WebDAV file metadata with expanded media/document MIME types, stable ETag/Last-Modified handling, conditional GETs and If-Range fallback; added request-level media range/cache-byte/latency diagnostics and deferred Telegram orphan deletion until active reads close. Added Linux HTTP fixtures and an explicit Windows application compatibility matrix; real Windows app tests remain unrun.
+- Improved multipart catalog grouping and reporting for split ZIPs, duplicate/conflicting sequence names, and invalid indexed Telegram part references; added safe 7-Zip metadata preflight, encrypted-member rejection, conditional free-space checks, and measured extracted-output byte telemetry. These catalog checks do not substitute for actual Windows/Telegram acceptance testing.
+- Added pause/resume controls for archive operations and isolated extraction output in a unique subfolder so cancellation can remove partial files safely.
+- Added an optional remote archive integrity test, per-job mounted-drive read totals, and clearer missing-volume/read-error details without staging the compressed archive.
+- Made remote range scheduling lazy and foreground-prioritized, with bounded background prefetch, adaptive range pipelining, transient retry backoff, and real read/cache/FloodWait counters.
+- Hardened the preview disk cache with deduplicated atomic writes, SHA-256 verification, active-read pinning, expected-length/stale-entry checks, and cache metrics.
+- Added a live performance diagnostics view and repeatable in-process read/cache benchmark; the benchmark explicitly does not represent real Telegram or Windows throughput.
+- Tightened WebDAV single-range validation and surfaced bounded partial-upload cleanup failures rather than silently hiding them.
 
 ## 0.14.0 beta
 

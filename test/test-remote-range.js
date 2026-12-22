@@ -14,16 +14,28 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     for await (const chunk of tg.readRange(part, start, end, opts)) out.push(chunk);
     return Buffer.concat(out);
   };
-  const first = await read(2 * MB + 4, 2 * MB + 20);
+  const servedChunks = [];
+  const first = await read(2 * MB + 4, 2 * MB + 20, { onServedChunk: (chunk) => servedChunks.push(chunk) });
   assert.strictEqual(first.length, 17);
   assert.strictEqual(first[0], 2);
-  await read(2 * MB + 40, 2 * MB + 50);
+  await read(2 * MB + 40, 2 * MB + 50, { onServedChunk: (chunk) => servedChunks.push(chunk) });
   assert.deepStrictEqual(fetched, [2 * MB], 'a repeated hot offset is served from bounded RAM cache');
+  assert.deepStrictEqual(servedChunks, [
+    { offset: 2 * MB + 4, bytes: 17, fromCache: false },
+    { offset: 2 * MB + 40, bytes: 11, fromCache: true },
+  ], 'cache-byte diagnostics count only requested bytes, not the full backing chunk');
+  let cacheStats = tg.readCacheInfo();
+  assert.strictEqual(cacheStats.remoteBytes, MB, 'remote byte count reflects actual Telegram chunks');
+  assert.strictEqual(cacheStats.cacheHits, 1);
+  assert.strictEqual(cacheStats.cacheMisses, 1);
+  assert(cacheStats.frequentlyAccessedChunks[0] >= 1, 'hot RAM chunks retain bounded access frequency counters');
 
   let duplicateCalls = 0;
   tg._getChunk = async (_part, offset) => { duplicateCalls++; await sleep(40); return Buffer.alloc(MB, offset / MB); };
   const duplicateReads = await Promise.all([read(4 * MB, 4 * MB + 20), read(4 * MB + 4, 4 * MB + 24)]);
   assert.strictEqual(duplicateCalls, 1, 'simultaneous consumers of one offset share the same Telegram request');
+  cacheStats = tg.readCacheInfo();
+  assert(cacheStats.deduplicatedRequests >= 1, 'deduplicated in-flight cache requests are measured');
   assert.strictEqual(duplicateReads[0][0], duplicateReads[1][0]);
 
   const ctrl = new AbortController();
@@ -42,7 +54,31 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   ctrl.abort();
   await assert.rejects(() => it.next(), (e) => e.code === 'ABORT_ERR');
   await sleep(20);
-  assert.strictEqual(calls, 2, 'cancellation prevents launching additional range requests');
+  assert(calls <= 5, 'cancellation bounds work to the initial chunk plus at most one four-chunk pipeline');
+
+  const schedule = new TelegramStorage({ apiId: 1, apiHash: 'b'.repeat(32), session: '' });
+  for (let i = 0; i < 6; i++) await schedule._adquirirSlotLeitura(null, 'foreground');
+  for (let i = 0; i < 2; i++) await schedule._adquirirSlotLeitura(null, 'background');
+  const queueOrder = [];
+  const queuedBackground = schedule._adquirirSlotLeitura(null, 'background').then(() => queueOrder.push('background'));
+  const queuedForeground = schedule._adquirirSlotLeitura(null, 'foreground').then(() => queueOrder.push('foreground'));
+  schedule._liberarSlotLeitura('foreground');
+  await Promise.resolve();
+  assert.deepStrictEqual(queueOrder, ['foreground'], 'active user reads take priority over earlier background prefetch');
+  schedule._liberarSlotLeitura('background');
+  await Promise.all([queuedBackground, queuedForeground]);
+  assert.deepStrictEqual(queueOrder, ['foreground', 'background']);
+  for (let i = 0; i < 6; i++) schedule._liberarSlotLeitura('foreground');
+  for (let i = 0; i < 2; i++) schedule._liberarSlotLeitura('background');
+
+  let hugeOffsetCalls = 0;
+  tg._getChunk = async (_part, offset) => { hugeOffsetCalls++; return Buffer.alloc(MB, (offset / MB) % 256); };
+  const hugePart = { msgId: 72, size: Number.MAX_SAFE_INTEGER, chat: { type: 'channel', id: '5', hash: '1' } };
+  const hugeIter = tg.readRange(hugePart, 0, Number.MAX_SAFE_INTEGER - 1);
+  assert.strictEqual((await hugeIter.next()).value.length, MB, 'extreme file offsets are streamed without allocating a range-sized offset list');
+  await hugeIter.return();
+  await sleep(10);
+  assert(hugeOffsetCalls <= 5, 'lazy range scheduling launches only bounded in-flight chunks');
 
   tg._readChunks.clear(); tg._readChunkBytes = 0;
   const block = Buffer.alloc(12 * MB);

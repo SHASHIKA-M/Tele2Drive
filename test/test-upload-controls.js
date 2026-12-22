@@ -22,20 +22,23 @@ const requestPut = (port, name, data) => new Promise((resolve, reject) => {
     const index = new IndexStore(path.join(tmp, 'index.json'));
     const uploaded = [];
     const transferEvents = [];
+    const journalEvents = [];
     let msgId = 1;
     let slowUploads = false;
+    let diskFull = false;
+    let journalWriteFails = false;
     const storage = {
       novoEnvio({ nome }) {
         const chunks = [];
         return {
-          escrever: async (b) => { if (slowUploads) await new Promise((resolve) => setTimeout(resolve, 15)); chunks.push(Buffer.from(b)); },
+          escrever: async (b) => { if (diskFull) throw Object.assign(new Error('simulated storage full'), { code: 'ENOSPC' }); if (slowUploads) await new Promise((resolve) => setTimeout(resolve, 15)); chunks.push(Buffer.from(b)); },
           concluir: async () => { const data = Buffer.concat(chunks); uploaded.push({ name: nome, data }); return { msgId: msgId++, size: data.length }; },
           cancelar() {},
         };
       },
       async deleteMessages() {},
     };
-    const server = new DriveServer({ index, storage, token: 't', log: () => {}, ganchos: { transferencia: (e) => transferEvents.push(e) } });
+    const server = new DriveServer({ index, storage, token: 't', log: () => {}, ganchos: { uploadStarted: (e) => { if (journalWriteFails) throw new Error('simulated journal disk error'); journalEvents.push({ id: e.id, state: 'Running' }); }, transferencia: (e) => { transferEvents.push(e); const op = journalEvents.find((x) => x.id === e.id); if (op) op.state = e.success ? 'Completed' : (e.cancelled ? 'Cancelled' : 'Failed'); } } });
     const port = await server.listen(0);
 
     server.pauseUploads();
@@ -48,6 +51,9 @@ const requestPut = (port, name, data) => new Promise((resolve, reject) => {
     assert.deepStrictEqual(uploaded.map((x) => x.name), ['paused.bin']);
     assert.strictEqual(index.get('/paused.bin').sha256, crypto.createHash('sha256').update(uploaded[0].data).digest('hex'), 'stored checksum matches the uploaded bytes');
     assert.strictEqual(transferEvents.at(-1).success, true);
+    assert.strictEqual(server.readPerformanceStats().requests.write.completed, 1, 'WebDAV write telemetry includes successful PUTs');
+    assert(Number.isFinite(server.readPerformanceStats().requests.write.averageLatencyMs));
+    assert.strictEqual(journalEvents.at(-1).state, 'Completed', 'upload journal hook transitions only after successful index commit');
 
     server.maxConcurrentUploads = 1;
     slowUploads = true;
@@ -65,6 +71,19 @@ const requestPut = (port, name, data) => new Promise((resolve, reject) => {
     assert.strictEqual(server._activeUploads, 0, 'upload slots are released after completion or cancellation');
     slowUploads = false;
     assert.strictEqual(await requestPut(port, 'queue-c.bin', Buffer.alloc(16, 5)), 201, 'queue remains usable after cancellation');
+
+    diskFull = true;
+    assert.strictEqual(await requestPut(port, 'disk-full.bin', Buffer.alloc(16, 6)), 507, 'storage-full failures use HTTP 507');
+    assert.strictEqual(index.get('/disk-full.bin'), null, 'a failed write never creates an index entry');
+    assert.strictEqual(journalEvents.at(-1).state, 'Failed', 'failed storage writes remain visibly failed in the journal');
+    diskFull = false;
+
+    journalWriteFails = true;
+    const beforeJournalFailure = uploaded.length;
+    assert.strictEqual(await requestPut(port, 'journal-failure.bin', Buffer.alloc(16, 9)), 500, 'journal persistence failure rejects the write before Telegram upload');
+    assert.strictEqual(uploaded.length, beforeJournalFailure, 'no Telegram upload begins without a durable journal entry');
+    assert.strictEqual(index.get('/journal-failure.bin'), null);
+    journalWriteFails = false;
 
     server.pauseUploads();
     const cancelledRequest = requestPut(port, 'cancelled.bin', Buffer.alloc(256 * 1024, 2)).catch(() => -1);
