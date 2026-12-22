@@ -1,0 +1,52 @@
+'use strict';
+const assert = require('assert');
+const { PerformanceMonitor } = require('../src/performance-monitor');
+const { TelegramStorage } = require('../src/telegram');
+const { Engine } = require('../src/engine');
+
+(() => {
+  let at = 1000, cpuUser = 0, cpuSystem = 0, mem = { rss: 100, heapUsed: 40, heapTotal: 80, external: 10, arrayBuffers: 5 };
+  const cpu = [{ times: { user: 30, nice: 0, sys: 10, idle: 60, irq: 0 } }];
+  const osModule = { cpus: () => cpu, totalmem: () => 1000, freemem: () => 400 };
+  const processObject = {
+    memoryUsage: () => ({ ...mem }),
+    cpuUsage: (previous) => {
+      if (previous) return { user: cpuUser - previous.user, system: cpuSystem - previous.system };
+      return { user: cpuUser, system: cpuSystem };
+    },
+  };
+  const monitor = new PerformanceMonitor({ osModule, processObject, now: () => at, historyLimit: 2 });
+  const first = monitor.sample();
+  assert.strictEqual(first.appCpuPercent, null, 'CPU is unavailable until a real measurement interval exists');
+  at += 1000; cpuUser += 200000; cpu[0].times.user += 20; cpu[0].times.idle += 80; mem.rss = 200;
+  const second = monitor.sample();
+  assert.strictEqual(second.appCpuPercent, 20, 'process CPU is measured from CPU time over elapsed wall time');
+  assert(Math.abs(second.systemCpuPercent - 20) < 0.001, 'system CPU derives from OS CPU times');
+  assert.strictEqual(second.peakRssBytes, 200);
+  assert.strictEqual(second.systemMemoryUsedPercent, 60);
+  at += 1000; monitor.sample();
+  assert.strictEqual(monitor.snapshot().history.length, 2, 'history is bounded');
+
+  const tg = new TelegramStorage({ apiId: 1, apiHash: 'b'.repeat(32), session: '' });
+  tg.setResourceLimits({ readActive: 1, readBackground: 8, ramCacheBytes: 4 * 1024 * 1024 });
+  assert.strictEqual(tg._maxReadActive, 2, 'resource floor avoids choking active reads');
+  assert.strictEqual(tg._maxReadBackground, 2, 'background concurrency is bounded');
+  assert.strictEqual(tg.readCacheInfo().limit, 4 * 1024 * 1024);
+  for (let i = 0; i < 5; i++) tg._guardarCacheRAM(`chunk-${i}`, Buffer.alloc(1024 * 1024));
+  assert(tg._readChunkBytes <= 4 * 1024 * 1024);
+  assert.strictEqual(tg.readCacheInfo().ramEvictions, 1);
+  tg.setResourceLimits({ readActive: 6, readBackground: 0, ramCacheBytes: 8 * 1024 * 1024, prefetchEnabled: false });
+  assert.strictEqual(tg._maxReadBackground, 0, 'resource policy can suspend optional background reads');
+  assert.strictEqual(tg._prefetchEnabled, false);
+  let applied;
+  const policyEngine = { tg: { setResourceLimits: (limits) => { applied = limits; } }, server: { maxConcurrentUploads: 2 }, _resourceProfile: () => 'balanced', _resourcePressure: 'normal', _pressureRelaxCount: 0 };
+  Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 95, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
+  assert.strictEqual(applied.readActive, 4, 'high CPU pressure reduces new work, not active operations');
+  assert.strictEqual(applied.readBackground, 0);
+  assert.strictEqual(policyEngine.server.maxConcurrentUploads, 1);
+  for (let i = 0; i < 2; i++) Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
+  assert.strictEqual(policyEngine._resourcePressure, 'high', 'resource relief waits for sustained low-pressure samples to avoid oscillation');
+  Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
+  assert.strictEqual(policyEngine._resourcePressure, 'normal');
+  console.log('Phase 5 system measurement, bounded trends, cache eviction, and safe resource limits passed.');
+})();

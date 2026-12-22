@@ -15,6 +15,9 @@ const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
 const { catalog: archiveCatalog, ExtractionJobs, findExtractor } = require('./archives');
 const cifra = require('./cifra');
+const { OperationJournal } = require('./operation-journal');
+const { reconnectDelayMs, isPermanentReconnectError } = require('./recovery-policy');
+const { getPerformanceMonitor } = require('./performance-monitor');
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -25,6 +28,14 @@ function normalizaTelefone(p) {
 }
 
 const comTempo = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]);
+const redigirLog = (text) => String(text)
+  .replace(/\b[0-9a-f]{32}\b/gi, '[redacted-secret]')
+  .replace(/\b[A-Za-z0-9_-]{80,}\b/g, '[redacted-token]')
+  .replace(/\+?\d[\d ()-]{7,}\d/g, '[redacted-phone]');
+const categoriaLog = (text) => /telegram|session|sign.?in|reconnect|FloodWait/i.test(text) ? 'account'
+  : /upload|transfer|telegram parts/i.test(text) ? 'transfer'
+    : /index|sync|folder|channel/i.test(text) ? 'sync'
+      : /mount|drive|WebDAV|rclone|WinFsp/i.test(text) ? 'drive' : 'application';
 
 class Engine {
   /**
@@ -39,9 +50,15 @@ class Engine {
     this.config = config || {};
     this.saveConfig = saveConfig || (() => {});
     this.logLines = [];
+    this.logEvents = [];
     this.log = (...a) => {
-      const line = `[${new Date().toLocaleTimeString('en-US')}] ` + a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
-      this.logLines.push(line); if (this.logLines.length > 300) this.logLines.shift();
+      const at = Date.now();
+      const message = redigirLog(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')).slice(0, 2000);
+      const event = { at, level: 'info', category: categoriaLog(message), message };
+      const line = `[${new Date(at).toLocaleTimeString('en-US')}] ${message}`;
+      this.logEvents.push(event); this.logLines.push(line);
+      if (this.logEvents.length > 300) this.logEvents.shift();
+      if (this.logLines.length > 300) this.logLines.shift();
       if (log) log(line);
       this._emit();
     };
@@ -49,6 +66,14 @@ class Engine {
     this.onTransfer = onTransfer || (() => {});
     this.tg = null;
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
+    this.operationJournal = new OperationJournal(path.join(dataDir, 'operations-journal.json'));
+    this._health = { lastTelegramSuccessAt: null, lastTelegramErrorAt: null, lastTelegramError: null, reconnectAttempts: 0 };
+    this.performanceMonitor = getPerformanceMonitor();
+    this._performanceHistory = [];
+    this._resourcePressure = 'normal';
+    this._pressureRelaxCount = 0;
+    this._performanceTimer = setInterval(() => this._samplePerformance(), 5000);
+    if (this._performanceTimer.unref) this._performanceTimer.unref();
     this.server = null;
     this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log });
     this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('The drive was unmounted unexpectedly.'); this._emit(); };
@@ -75,6 +100,65 @@ class Engine {
 
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
+  _resourceProfile() {
+    return ['performance', 'balanced', 'data-saver', 'custom'].includes(this.config.resourceProfile) ? this.config.resourceProfile : 'balanced';
+  }
+
+  _applyResourcePolicy(system = this.performanceMonitor.snapshot()) {
+    if (!this.tg || typeof this.tg.setResourceLimits !== 'function') return;
+    const rss = system.rssBytes || 0, free = system.systemMemoryFreeBytes || 0;
+    const cpu = system.appCpuPercent || 0;
+    const high = cpu >= 88 || rss >= 1536 * 1024 * 1024 || (free > 0 && free < 512 * 1024 * 1024);
+    const elevated = !high && (cpu >= 72 || rss >= 1024 * 1024 * 1024 || (free > 0 && free < 1024 * 1024 * 1024));
+    const observedMode = high ? 'high' : elevated ? 'elevated' : 'normal';
+    const rank = { normal: 0, elevated: 1, high: 2 };
+    if (rank[observedMode] > rank[this._resourcePressure]) { this._resourcePressure = observedMode; this._pressureRelaxCount = 0; }
+    else if (rank[observedMode] < rank[this._resourcePressure]) {
+      if (++this._pressureRelaxCount >= 3) { this._resourcePressure = observedMode; this._pressureRelaxCount = 0; }
+    } else this._pressureRelaxCount = 0;
+    const mode = this._resourcePressure;
+    const profile = this._resourceProfile();
+    const background = profile === 'data-saver' ? 0 : (profile === 'performance' || profile === 'custom') ? 2 : 1;
+    const limits = high ? { readActive: 4, readBackground: 0, ramCacheBytes: 8 * 1024 * 1024 }
+      : elevated ? { readActive: 6, readBackground: Math.min(1, background), ramCacheBytes: 16 * 1024 * 1024 }
+        : { readActive: 8, readBackground: background, ramCacheBytes: 32 * 1024 * 1024 };
+    limits.prefetchEnabled = profile !== 'data-saver' && !high;
+    this.tg.setResourceLimits(limits);
+    if (this.server) this.server.maxConcurrentUploads = high || elevated ? 1 : 2;
+  }
+
+  _samplePerformance() {
+    const system = this.performanceMonitor.snapshot();
+    this._applyResourcePolicy(system);
+    const webdav = this.server ? this.server.readPerformanceStats() : null;
+    const reads = this.tg && this.tg.readCacheInfo ? this.tg.readCacheInfo() : null;
+    const sample = {
+      at: system.at, appCpuPercent: system.appCpuPercent, systemCpuPercent: system.systemCpuPercent,
+      rssBytes: system.rssBytes, heapUsedBytes: system.heapUsedBytes,
+      uploadBytesPerSecond: webdav ? webdav.uploadBytesPerSecond : 0,
+      remoteReadBytesPerSecond: webdav ? webdav.remoteBytesPerSecond : (reads ? reads.remoteBytesPerSecond : 0),
+      activeReadRequests: webdav ? webdav.activeReadRequests : 0,
+      activeUploads: webdav ? webdav.activeUploads : 0,
+      queuedUploads: webdav ? webdav.queuedUploads : 0,
+      activeTelegramReads: reads ? reads.active : 0, queuedTelegramReads: reads ? reads.queued : 0,
+      ramCacheBytes: reads ? reads.bytes : 0, diskPreviewCacheBytes: this.tg && this.tg.previas ? this.tg.previas.total : 0,
+      prefetchActive: this.tg ? this.tg._trabalhando || 0 : 0,
+      archiveJobs: this.archiveJobs ? [...this.archiveJobs.jobs.values()].filter((job) => ['running', 'testing', 'validating'].includes(job.status)).length : 0,
+      syncActive: !!this._sync, resourcePressure: this._resourcePressure,
+    };
+    this._performanceHistory.push(sample);
+    if (this._performanceHistory.length > 120) this._performanceHistory.shift();
+    this._emit();
+  }
+
+  setResourceProfile(profile) {
+    this.config.resourceProfile = ['performance', 'balanced', 'data-saver', 'custom'].includes(profile) ? profile : 'balanced';
+    this._applyResourcePolicy();
+    this.saveConfig(this.config);
+    this._emit();
+    return this.config.resourceProfile;
+  }
+
   _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
 
   _archiveCatalog() {
@@ -83,6 +167,13 @@ class Engine {
       this._archiveCatalogRev = this.index.rev;
     }
     return this._archiveCatalogCache;
+  }
+
+  _archiveJobsState() {
+    return [...this.archiveJobs.jobs.values()].map((job) => ({
+      ...job,
+      readStats: this.server && typeof this.server.archiveReadStats === 'function' ? this.server.archiveReadStats(job.id) : null,
+    }));
   }
 
   state() {
@@ -117,6 +208,7 @@ class Engine {
       pastaCache: this._pastaCache(),
       cachePreviasMB: this._limitePrevias(),
       cacheMaxAgeDays: this._cacheMaxAgeDays(),
+      resourceProfile: this._resourceProfile(),
       cifra: this._cifraInfo(),
       freeLetters: this._letters || [],
       winfsp: winfspInstalled(),
@@ -131,13 +223,22 @@ class Engine {
       integrityCheck: this._integrityCheck,
       diagnostics: this.diagnostics(),
       log: this.logLines.slice(-80),
+      logEvents: this.logEvents.slice(-80),
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
       miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },
       archives: this._archiveCatalog(),
-      archiveJobs: [...this.archiveJobs.jobs.values()].map((j) => ({ ...j })),
+      archiveJobs: this._archiveJobsState(),
       rangeCache: this.tg && typeof this.tg.readCacheInfo === 'function' ? this.tg.readCacheInfo() : null,
+      performance: {
+        telegramReads: this.tg && typeof this.tg.readCacheInfo === 'function' ? this.tg.readCacheInfo() : null,
+        previewCache: this.tg && this.tg.previas ? this.tg.previas.info() : null,
+        webdav: this.server && typeof this.server.readPerformanceStats === 'function' ? this.server.readPerformanceStats() : null,
+        mountedDrive: this.mounter.letter ? { mounted: true, letter: this.mounter.letter, mode: this.mounter.mode, rcloneProcessAlive: this.mounter.mode === 'rclone' ? !!(this.mounter.proc && this.mounter.proc.exitCode === null) : null } : { mounted: false },
+        system: this.performanceMonitor.snapshot(), accountHistory: this._performanceHistory.slice(),
+        resourcePolicy: { profile: this._resourceProfile(), pressure: this._resourcePressure, maxTelegramReads: this.tg ? this.tg._maxReadActive : null, maxBackgroundReads: this.tg ? this.tg._maxReadBackground : null, maxConcurrentUploads: this.server ? this.server.maxConcurrentUploads : null },
+      },
     };
   }
 
@@ -161,6 +262,7 @@ class Engine {
     this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null, uploadLimitKBps: this._limiteUploadKBps(), cacheMaxAgeDays: this._cacheMaxAgeDays() });
     if (this.tg.previas) this.tg.previas.limite = lim * 1024 * 1024;
     this._carregarChave();
+    this._applyResourcePolicy();
   }
 
   // ---------- Criptografia opcional dos arquivos ----------
@@ -346,11 +448,21 @@ class Engine {
         return true;
       } catch (e) {
         if (this.status !== 'reconectando') return false;
-        const seg = Math.min(5 * (t + 1), 30);
+        const detail = String(e.errorMessage || e.message || 'connection error').slice(0, 240);
+        this._health.lastTelegramErrorAt = Date.now(); this._health.lastTelegramError = detail;
+        // Credential/configuration failures won't heal through retries. Preserve saved credentials and let the user decide.
+        if (isPermanentReconnectError(detail)) {
+          this.status = 'desconectado'; this._semRede = false;
+          this.log(`Telegram reported a non-retryable account/configuration error (${detail}). Saved login was preserved; review the account settings.`);
+          this._emit(); return false;
+        }
+        const delayMs = reconnectDelayMs(t);
+        const seg = Math.max(1, Math.round(delayMs / 1000));
+        this._health.reconnectAttempts = t + 1;
         this._semRede = true;
-        this.log(`No connection to Telegram (${e.errorMessage || e.message}). Retrying in ${seg}s...`);
+        this.log(`No connection to Telegram (${detail}). Retrying in about ${seg}s (attempt ${t + 1}; capped backoff with jitter).`);
         this._emit();
-        await new Promise((res) => { this._acordar = res; setTimeout(res, seg * 1000); });
+        await new Promise((res) => { this._acordar = res; setTimeout(res, delayMs); });
       } finally { this._semRede = this.status === 'reconectando' && this._semRede; }
     }
     return false;
@@ -396,6 +508,8 @@ class Engine {
     // com tempo limite: se o Telegram não responder (ex.: app fechado à força há pouco), tenta de novo
     this.user = await comTempo(this.tg.me(), 30000);
     this.log('Signed in as', this.user.name || this.user.phone);
+    this._health.lastTelegramSuccessAt = Date.now(); this._health.lastTelegramError = null;
+    this._health.reconnectAttempts = 0;
     const ch = await comTempo(this.tg.ensureChannel(this.config.channel), 60000);
     if (ch.created) this.log('Private channel created:', ch.title);
     else this.log('Using channel:', ch.title || this.config.channel?.title);
@@ -641,7 +755,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, transferencia: (info) => this.onTransfer(info), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, uploadStarted: (info) => this.operationJournal.beginUpload(info), transferencia: (info) => { this.operationJournal.finish(info.id, !!info.success, { cancelled: !!info.cancelled }); this.onTransfer(info); }, aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
 
     });
     await this.server.listen(0);
@@ -725,8 +839,28 @@ class Engine {
       syncConflicts: (this.index.meta.syncConflicts || []).length,
       lastSync: this.index.meta.sync?.ultimo || null,
       transfers: { active: transfers.filter((x) => x.type === 'enviando').length, queued: transfers.filter((x) => x.type === 'queued').length },
+      performance: {
+        telegramReads: this.tg && typeof this.tg.readCacheInfo === 'function' ? this.tg.readCacheInfo() : null,
+        previewCache: this.tg && this.tg.previas ? this.tg.previas.info() : null,
+        webdav: this.server && typeof this.server.readPerformanceStats === 'function' ? this.server.readPerformanceStats() : null,
+        mountedDrive: this.mounter.letter ? { mounted: true, letter: this.mounter.letter, mode: this.mounter.mode, rcloneProcessAlive: this.mounter.mode === 'rclone' ? !!(this.mounter.proc && this.mounter.proc.exitCode === null) : null } : { mounted: false },
+        system: this.performanceMonitor.snapshot(), accountHistory: this._performanceHistory.slice(),
+        resourcePolicy: { profile: this._resourceProfile(), pressure: this._resourcePressure, maxTelegramReads: this.tg ? this.tg._maxReadActive : null, maxBackgroundReads: this.tg ? this.tg._maxReadBackground : null, maxConcurrentUploads: this.server ? this.server.maxConcurrentUploads : null },
+      },
       integrityCheck: this._integrityCheck,
       recentLog: this.logLines.slice(-30),
+      health: {
+        account: this.status === 'conectado' || this.status === 'montado' ? 'connected' : (this.status === 'reconectando' ? 'recovering' : 'disconnected'),
+        telegramTransport: this.tg ? (this.tg.client && this.tg.client.connected ? 'connected' : 'not connected') : 'not initialized',
+        lastTelegramSuccessAt: this._health.lastTelegramSuccessAt,
+        lastTelegramErrorAt: this._health.lastTelegramErrorAt,
+        lastTelegramError: this._health.lastTelegramError,
+        reconnectAttempts: this._health.reconnectAttempts,
+        webdav: this.server ? (this.server.server && this.server.server.listening ? 'listening' : 'not listening') : 'not started',
+        driveMount: this.mounter.letter ? { configuredLetter: this.mounter.letter, mode: this.mounter.mode, processAlive: this.mounter.mode === 'rclone' ? !!(this.mounter.proc && this.mounter.proc.exitCode === null) : null, osAccessibility: 'not probed' } : { configuredLetter: null, osAccessibility: 'not mounted' },
+        index: fs.existsSync(this.index.file) ? 'file present' : 'not yet persisted',
+      },
+      operationJournal: this.operationJournal.summary(),
     };
   }
 
@@ -819,16 +953,29 @@ class Engine {
   }
 
   async archiveCenter() {
-    return { extractor: await findExtractor(), archives: this._archiveCatalog(), jobs: [...this.archiveJobs.jobs.values()].map((j) => ({ ...j })) };
+    return { extractor: await findExtractor(), archives: this._archiveCatalog(), jobs: this._archiveJobsState() };
+  }
+
+  async _archiveGroupForPath(indexPath) {
+    if (typeof indexPath !== 'string' || !indexPath.startsWith('/') || norm(indexPath) !== indexPath) throw new Error('Archive path is invalid.');
+    const group = this._archiveCatalog().find((g) => g.parts.some((part) => part.path === indexPath));
+    if (!group) throw new Error('That archive is no longer in the indexed drive.');
+    if (!this.mounter.letter) throw new Error('Mount the drive before using Archive Center.');
+    return group;
+  }
+
+  _archiveReadSessionOptions(group) {
+    return { onCreated: (job) => this.server && this.server.beginArchiveReadSession(job.id, group.parts.map((part) => part.path)) };
   }
 
   async extractArchive(indexPath, destination) {
-    if (typeof indexPath !== 'string' || !indexPath.startsWith('/') || norm(indexPath) !== indexPath) throw new Error('Archive path is invalid.');
-    const p = indexPath;
-    const group = this._archiveCatalog().find((g) => g.parts.some((part) => part.path === p));
-    if (!group) throw new Error('That archive is no longer in the indexed drive.');
-    if (!group.complete) throw new Error(`The archive set has missing volume(s): ${group.missingVolumes.join(', ')}.`);
-    if (!this.mounter.letter) throw new Error('Mount the drive before extracting an archive.');
+    const group = await this._archiveGroupForPath(indexPath);
+    if (!group.complete) {
+      if (group.missingVolumes.length) throw new Error(`The archive set has missing volume(s): ${group.missingVolumes.join(', ')}.`);
+      if (group.ambiguous) throw new Error('The archive set has duplicate or conflicting volume names and cannot be selected safely.');
+      const issue = group.sourceIssues && group.sourceIssues[0];
+      throw new Error(issue ? `The indexed source for ${issue.path} is invalid: ${issue.reason}` : 'The archive set could not be verified from the current index.');
+    }
     if (typeof destination !== 'string' || !destination.trim()) throw new Error('Choose a valid local destination folder.');
     const target = path.resolve(destination);
     if (!path.isAbsolute(target)) throw new Error('Choose a valid local destination folder.');
@@ -837,12 +984,37 @@ class Engine {
     if (process.platform === 'win32' && target.slice(0, 2).toUpperCase() === `${this.mounter.letter}:`.toUpperCase()) throw new Error('Choose a local destination outside the Tele2Drive mounted volume.');
     const extractor = await findExtractor();
     if (!extractor) throw new Error('Install 7-Zip or WinRAR before starting an extraction.');
-    return this.archiveJobs.start(this.driveFilePath(p), target, extractor);
+    return this.archiveJobs.start(this.driveFilePath(indexPath), target, extractor, this._archiveReadSessionOptions(group));
+  }
+
+  async testArchive(indexPath) {
+    const group = await this._archiveGroupForPath(indexPath);
+    const extractor = await findExtractor();
+    if (!extractor) throw new Error('Install 7-Zip or WinRAR before testing an archive.');
+    return this.archiveJobs.start(this.driveFilePath(group.entryPath), null, extractor, { operation: 'test', missingVolumes: group.missingVolumes, ...this._archiveReadSessionOptions(group) });
+  }
+
+  pauseArchiveJob(id) {
+    return this.archiveJobs.pause(String(id)).then((paused) => {
+      if (!paused) throw new Error('That extraction cannot be paused right now.');
+      return true;
+    });
+  }
+
+  resumeArchiveJob(id) {
+    return this.archiveJobs.resume(String(id)).then((resumed) => {
+      if (!resumed) throw new Error('That extraction cannot be resumed right now.');
+      return true;
+    });
   }
 
   cancelArchiveJob(id) {
-    if (!this.archiveJobs.cancel(String(id))) throw new Error('That extraction is no longer running.');
-    return true;
+    const key = String(id);
+    return this.archiveJobs.cancel(key).then((cancelled) => {
+      if (!cancelled) throw new Error('That extraction is no longer running.');
+      const job = this.archiveJobs.jobs.get(key);
+      return { cancelled: true, cleanupError: job && job.cleanupError, outputDirectory: job && job.outputDirectory };
+    });
   }
 
   async restoreTrash(id) {
@@ -995,8 +1167,9 @@ class Engine {
   }
 
   async shutdown() {
+    clearInterval(this._performanceTimer);
     this._pararTimers();
-    this.archiveJobs.close();
+    await this.archiveJobs.close();
     this.miniaturas.parar();
     await this.mounter.unmount().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
@@ -1006,4 +1179,4 @@ class Engine {
   }
 }
 
-module.exports = { Engine, normalizaTelefone };
+module.exports = { Engine, normalizaTelefone, redigirLog, categoriaLog };

@@ -145,14 +145,16 @@
     <p class="sub">Multipart archives stay as ordinary Telegram files in the drive. Opening or extracting reads their volumes on demand from the mounted drive; Tele2Drive does not create an archive staging copy. The existing optional rclone full-cache mode can cache reads within its configured bounds.</p>
     <div class="cartao">
       <h2>Detected archives</h2>
+      <label class="archive-search"><span>Filter archives</span><input id="archiveSearch" type="search" placeholder="Search archives..." autocomplete="off"></label>
       <p class="dica" id="archiveToolStatus">Looking for 7-Zip or WinRAR…</p>
       <div id="archiveList" class="archive-list"><p class="vazio">No supported archives detected in the current index.</p></div>
+      <button id="archiveMore" class="sec archive-more oculto" type="button" aria-expanded="false" aria-controls="archiveList">See more...</button>
     </div>
     <div class="cartao">
       <h2>Extraction jobs</h2>
       <div id="archiveJobs" class="archive-list"><p class="vazio">No extraction jobs yet.</p></div>
     </div>
-    <p class="dica">Extraction uses the installed 7-Zip/WinRAR command-line interface. Choose a local destination folder for each job. The archive tool must support the archive format and split convention.</p>
+    <p class="dica">Extraction uses the installed 7-Zip/WinRAR command-line interface. Choose a local destination folder for each job; extracted files go into a new subfolder there. Pausing/resuming is supported, and cancelling removes that job's partial-output folder. The archive tool must support the archive format and split convention.</p>
   </section>
 
   <section id="telaSync" class="tela oculto">
@@ -243,8 +245,11 @@
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Direct upload (recommended)</b><br><small>The file goes straight to Telegram while you copy. Nothing is stored on drive C:. The Windows copy window moves at the real upload pace, so it can take longer.</small></span></label>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>With disk cache</b><br><small>The copy finishes fast and the upload continues in the background. It also lets you edit files right on the drive (Word, Excel). It uses space in the cache folder.</small></span></label>
       <label id="lblCache" class="oculto">Maximum upload cache size (GB)<input id="optCache" type="number" min="1" max="500"></label>
+      <h2>Resource &amp; bandwidth profile</h2>
+      <label>Optimization profile<select id="optResourceProfile"><option value="performance">Performance</option><option value="balanced">Balanced</option><option value="data-saver">Data Saver</option><option value="custom">Custom</option></select></label>
+      <p class="dica">Profiles adjust optional background reads and prefetching only. Active file reads remain foreground-prioritized. Custom uses the upload speed limit below; all profiles continue to respect Telegram FloodWait.</p>
       <h2>Upload speed limit</h2>
-      <p class="dica">Limits the combined upload speed for all files. Uploads are unlimited by default.</p>
+      <p class="dica">Limits this account's combined upload speed. Uploads are unlimited by default; with multiple accounts, each account has its own configured limit.</p>
       <label>Maximum upload speed<select id="optUploadLimit">
         <option value="0">No limit</option><option value="128">128 KB/s</option><option value="256">256 KB/s</option>
         <option value="512">512 KB/s</option><option value="1024">1 MB/s</option><option value="2048">2 MB/s</option>
@@ -343,6 +348,14 @@
       <h2>System health</h2>
       <p class="dica">The diagnostics export excludes Telegram credentials, session data, and log contents.</p>
       <pre id="diagnostics" class="diagnostics"></pre>
+      <section class="performance-analytics" aria-label="Measured performance trends">
+        <h2>Measured performance trends</h2>
+        <p id="performanceSummary" class="dica">Waiting for system measurements…</p>
+        <canvas id="performanceCpuChart" class="performance-chart" height="150" aria-label="Main-process and overall CPU usage over time"></canvas>
+        <canvas id="performanceMemoryChart" class="performance-chart" height="150" aria-label="Process resident memory and JavaScript heap over time"></canvas>
+        <canvas id="performanceNetworkChart" class="performance-chart" height="150" aria-label="Telegram upload and remote-read throughput over time"></canvas>
+        <p id="performanceActivitySummary" class="dica"></p>
+      </section>
       <div class="acoes"><button class="sec" id="btExportDiagnostics">Export diagnostics...</button><button class="prim" id="btVerifyIntegrity">Verify file integrity</button></div>
       <p class="dica">Integrity verification reads complete files from Telegram and uses bandwidth. It can verify files uploaded after checksums were added; older imported files are marked as unverifiable. Damaged copies are reported, not automatically replaced. If you still have a good local copy, copy it over the damaged file in the drive to re-upload it.</p>
       <p id="integrityStatus" class="sync-status"></p>

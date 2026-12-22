@@ -84,7 +84,15 @@ class TelegramStorage {
     this._readChunks = new Map(); // key -> {buf, at}; LRU bounded to RAM_READ_CACHE_MAX
     this._readChunkInflight = new Map(); // exact-offset Telegram reads shared across concurrent WebDAV clients
     this._readChunkBytes = 0;
-    this._readActive = 0; this._readQueue = []; this._maxReadActive = 8; this._maxReadQueue = 64;
+    this._readActive = 0; this._readForegroundActive = 0; this._readBackgroundActive = 0;
+    this._readQueue = []; this._maxReadActive = 8; this._maxReadBackground = 2; this._maxReadQueue = 64;
+    this._readQueueSequence = 0;
+    this._readStats = { cacheHits: 0, cacheMisses: 0, remoteBytes: 0, remoteErrors: 0, floodWaits: 0, floodWaitUntil: 0, ramEvictions: 0, ramEvictedBytes: 0, deduplicatedRequests: 0, backgroundRemoteBytes: 0, foregroundRemoteBytes: 0, latencySamplesMs: [], samples: [] };
+    this._readCacheMax = RAM_READ_CACHE_MAX;
+    this._prefetchEnabled = true;
+    this._prefetchControllers = new Set();
+    this._prefetchStats = { queued: 0, completed: 0, failed: 0, cancelled: 0, dropped: 0, cacheHits: 0, cacheMisses: 0, remoteBytes: 0 };
+    this._activeFloodWaits = new Map();
     this._login = null;
     this.previas = cacheDir ? new Previas(cacheDir, undefined, cacheMaxAgeDays) : null;
     this._filaPrev = [];
@@ -97,7 +105,36 @@ class TelegramStorage {
 
   sessionString() { return this.client.session.save(); }
 
-  readCacheInfo() { return { bytes: this._readChunkBytes, limit: RAM_READ_CACHE_MAX, chunks: this._readChunks.size, inFlight: this._readChunkInflight.size, active: this._readActive, queued: this._readQueue.length }; }
+  readCacheInfo() {
+    const stats = this._readStats;
+    const now = Date.now();
+    while (stats.samples.length && stats.samples[0].at < now - 10000) stats.samples.shift();
+    const recentBytes = stats.samples.reduce((sum, sample) => sum + sample.bytes, 0);
+    const cacheLookups = stats.cacheHits + stats.cacheMisses;
+    return {
+      bytes: this._readChunkBytes, limit: this._readCacheMax, chunks: this._readChunks.size,
+      ramEvictions: stats.ramEvictions, ramEvictedBytes: stats.ramEvictedBytes,
+      prefetch: { ...this._prefetchStats, enabled: this._prefetchEnabled, queued: this._filaPrev.length, active: this._prefetchControllers.size },
+      inFlight: this._readChunkInflight.size, frequentlyAccessedChunks: [...this._readChunks.values()].map((item) => item.hits || 0).sort((a, b) => b - a).slice(0, 5), active: this._readActive, queued: this._readQueue.length,
+      activeForeground: this._readForegroundActive, activeBackground: this._readBackgroundActive,
+      remoteBytes: stats.remoteBytes, remoteBytesPerSecond: recentBytes * 1000 / 10000,
+      cacheHits: stats.cacheHits, cacheMisses: stats.cacheMisses,
+      cacheHitRatio: cacheLookups ? stats.cacheHits / cacheLookups : 0,
+      networkErrors: stats.remoteErrors, floodWaits: stats.floodWaits,
+      floodWaitUntil: stats.floodWaitUntil, deduplicatedRequests: stats.deduplicatedRequests,
+      foregroundRemoteBytes: stats.foregroundRemoteBytes, backgroundRemoteBytes: stats.backgroundRemoteBytes,
+      remoteReadLatencyMs: stats.latencySamplesMs && stats.latencySamplesMs.length ? stats.latencySamplesMs.reduce((a, b) => a + b, 0) / stats.latencySamplesMs.length : null,
+      remoteReadLatencySamples: stats.latencySamplesMs ? stats.latencySamplesMs.length : 0,
+      prefetchEfficiency: this._prefetchStats && this._prefetchStats.cacheHits + this._prefetchStats.cacheMisses ? this._prefetchStats.cacheHits / (this._prefetchStats.cacheHits + this._prefetchStats.cacheMisses) : 0,
+    };
+  }
+
+  _recordRemoteRead(bytes) {
+    const stats = this._readStats, now = Date.now();
+    stats.remoteBytes += bytes;
+    stats.samples.push({ at: now, bytes });
+    while (stats.samples.length > 512 || (stats.samples.length && stats.samples[0].at < now - 10000)) stats.samples.shift();
+  }
 
   async connect() { await this.client.connect(); }
 
@@ -463,8 +500,16 @@ class TelegramStorage {
     return { dcId: ph.dcId, loc: new Api.InputPhotoFileLocation({ id: ph.id, accessHash: ph.accessHash, fileReference: ph.fileReference, thumbSize: thumb }) };
   }
 
+  _transientReadError(error) {
+    const code = String(error && error.code || '').toUpperCase();
+    if (/^(ECONNRESET|ETIMEDOUT|EPIPE|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|EAI_AGAIN)$/.test(code)) return true;
+    const message = String(error && (error.errorMessage || error.message) || '').toUpperCase();
+    return /(?:NETWORK|CONNECTION|DISCONNECT|SOCKET|TIMEOUT|TIMED OUT|RPC_CALL_FAIL|INTERNAL|SERVER_ERROR|TEMPORAR|503|502|500)/.test(message);
+  }
+
   async _getChunk(part, offset, state, signal) {
-    for (let attempt = 0; attempt < 5; attempt++) {
+    let attempt = 0, floodWaits = 0;
+    while (attempt < 5) {
       checkAbort(signal);
       try {
         const msg = await this._message(part, attempt > 0 && state.refRefresh);
@@ -484,16 +529,36 @@ class TelegramStorage {
         return Buffer.from(r.bytes);
       } catch (e) {
         if (signal && signal.aborted || e.code === 'ABORT_ERR') throw abortError();
-        const m = e.errorMessage || '';
+        const m = e.errorMessage || e.message || '';
         if (e.code === 'ENOENT') throw e;
-        if (m.startsWith('FILE_REFERENCE')) { state.refRefresh = true; continue; }
-        if (e.newDc || m.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; continue; }
-        if (e.seconds) { await delayAbortable(Math.min(e.seconds, 30) * 1000, signal); continue; }
-        if (attempt < 4) { await delayAbortable(500 * (attempt + 1), signal); continue; }
+        if (m.startsWith('FILE_REFERENCE')) { state.refRefresh = true; attempt++; continue; }
+        if (e.newDc || m.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; attempt++; continue; }
+        const floodMatch = /FLOOD_WAIT_(\d+)/i.exec(m);
+        const waitSeconds = Number(e.seconds ?? (floodMatch && floodMatch[1]));
+        if (Number.isFinite(waitSeconds) && waitSeconds > 0) {
+          if (++floodWaits > 5) throw e;
+          this._readStats.floodWaits++;
+          this._activeFloodWaits ||= new Map();
+          const waitId = crypto.randomBytes(6).toString('hex');
+          this._activeFloodWaits.set(waitId, Date.now() + waitSeconds * 1000);
+          this._readStats.floodWaitUntil = Math.max(...this._activeFloodWaits.values());
+          try { await delayAbortable(waitSeconds * 1000, signal); }
+          finally {
+            this._activeFloodWaits.delete(waitId);
+            this._readStats.floodWaitUntil = Math.max(0, ...this._activeFloodWaits.values());
+          }
+          continue;
+        }
+        if (attempt < 4 && this._transientReadError(e)) {
+          const base = Math.min(8000, 400 * (2 ** attempt));
+          await delayAbortable(base + Math.random() * base * 0.25, signal);
+          attempt++;
+          continue;
+        }
         throw e;
       }
     }
-    throw new Error('Failed to download chunk');
+    throw new Error('Failed to download chunk after retries');
   }
 
   // ---------- Cache de carregamento (prévias) ----------
@@ -531,78 +596,171 @@ class TelegramStorage {
     if (!item) return null;
     this._readChunks.delete(key);
     item.at = Date.now();
+    item.hits = (item.hits || 0) + 1;
     this._readChunks.set(key, item); // LRU touch
     return item.buf;
   }
 
+  setResourceLimits({ readActive, readBackground, ramCacheBytes, prefetchEnabled } = {}) {
+    if (Number.isFinite(readActive)) this._maxReadActive = Math.max(2, Math.min(8, Math.floor(readActive)));
+    if (Number.isFinite(readBackground)) this._maxReadBackground = Math.max(0, Math.min(2, Math.floor(readBackground)));
+    if (Number.isFinite(ramCacheBytes)) this._readCacheMax = Math.max(4 * 1024 * 1024, Math.min(RAM_READ_CACHE_MAX, Math.floor(ramCacheBytes)));
+    if (prefetchEnabled !== undefined) this.setPrefetchEnabled(!!prefetchEnabled);
+    while (this._readChunkBytes > this._readCacheMax && this._readChunks.size) {
+      const oldestKey = this._readChunks.keys().next().value;
+      const oldest = this._readChunks.get(oldestKey);
+      this._readChunks.delete(oldestKey); this._readChunkBytes -= oldest.buf.length;
+      this._readStats.ramEvictions = (this._readStats.ramEvictions || 0) + 1; this._readStats.ramEvictedBytes = (this._readStats.ramEvictedBytes || 0) + oldest.buf.length;
+    }
+    this._drainReadQueue();
+  }
+
+  setPrefetchEnabled(enabled) {
+    this._prefetchEnabled = !!enabled;
+    if (!this._prefetchEnabled) {
+      for (const item of this._filaPrev.splice(0)) { this._naFila.delete(item.k); this._prefetchStats.dropped++; }
+      for (const controller of this._prefetchControllers) controller.abort();
+    }
+  }
+
   _guardarCacheRAM(key, buf) {
-    if (!buf || !buf.length || buf.length > RAM_READ_CACHE_MAX) return;
+    if (!buf || !buf.length || buf.length > this._readCacheMax) return;
     const previous = this._readChunks.get(key);
     if (previous) { this._readChunkBytes -= previous.buf.length; this._readChunks.delete(key); }
     const copy = Buffer.from(buf);
-    this._readChunks.set(key, { buf: copy, at: Date.now() });
+    this._readChunks.set(key, { buf: copy, at: Date.now(), hits: 0 });
     this._readChunkBytes += copy.length;
-    while (this._readChunkBytes > RAM_READ_CACHE_MAX && this._readChunks.size) {
+    while (this._readChunkBytes > this._readCacheMax && this._readChunks.size) {
       const oldestKey = this._readChunks.keys().next().value;
       const oldest = this._readChunks.get(oldestKey);
       this._readChunks.delete(oldestKey);
       this._readChunkBytes -= oldest.buf.length;
+      this._readStats.ramEvictions = (this._readStats.ramEvictions || 0) + 1; this._readStats.ramEvictedBytes = (this._readStats.ramEvictedBytes || 0) + oldest.buf.length;
     }
   }
 
-  _adquirirSlotLeitura(signal) {
+  _canRunRead(priority) {
+    return this._readActive < this._maxReadActive && (priority !== 'background' || this._readBackgroundActive < this._maxReadBackground);
+  }
+
+  _takeReadSlot(priority) {
+    this._readActive++;
+    if (priority === 'background') this._readBackgroundActive++;
+    else this._readForegroundActive++;
+  }
+
+  _adquirirSlotLeitura(signal, priority = 'foreground', entry = null) {
     checkAbort(signal);
-    if (this._readActive < this._maxReadActive) { this._readActive++; return Promise.resolve(); }
+    if (this._canRunRead(priority)) { this._takeReadSlot(priority); return Promise.resolve(); }
     if (this._readQueue.length >= this._maxReadQueue) throw Object.assign(new Error('Too many concurrent remote reads; try again shortly.'), { code: 'EBUSY' });
     return new Promise((resolve, reject) => {
-      const waiter = { signal, resolve: () => { signal?.removeEventListener('abort', onAbort); this._readActive++; resolve(); }, reject: (e) => { signal?.removeEventListener('abort', onAbort); reject(e); } };
-      const onAbort = () => { const i = this._readQueue.indexOf(waiter); if (i >= 0) this._readQueue.splice(i, 1); waiter.reject(abortError()); };
+      const waiter = {
+        signal, priority, entry, sequence: this._readQueueSequence++,
+        resolve: () => { signal?.removeEventListener('abort', onAbort); this._takeReadSlot(waiter.priority); resolve(); },
+        reject: (error) => { signal?.removeEventListener('abort', onAbort); reject(error); },
+      };
+      const onAbort = () => {
+        const i = this._readQueue.indexOf(waiter);
+        if (i >= 0) this._readQueue.splice(i, 1);
+        waiter.reject(abortError());
+      };
       this._readQueue.push(waiter);
+      this._readQueue.sort((a, b) => (a.priority === b.priority ? a.sequence - b.sequence : a.priority === 'foreground' ? -1 : 1));
       if (signal) { signal.addEventListener('abort', onAbort, { once: true }); if (signal.aborted) onAbort(); }
     });
   }
 
-  _liberarSlotLeitura() {
-    this._readActive = Math.max(0, this._readActive - 1);
+  _drainReadQueue() {
     while (this._readQueue.length) {
-      const waiter = this._readQueue.shift();
+      const i = this._readQueue.findIndex((waiter) => waiter.signal?.aborted || this._canRunRead(waiter.priority));
+      if (i < 0) return;
+      const [waiter] = this._readQueue.splice(i, 1);
       if (waiter.signal?.aborted) { waiter.reject(abortError()); continue; }
       waiter.resolve();
-      break;
     }
   }
 
-  async _lerChunkCompartilhado(part, offset, state, signal, cacheKey) {
+  _liberarSlotLeitura(priority = 'foreground') {
+    this._readActive = Math.max(0, this._readActive - 1);
+    if (priority === 'background') this._readBackgroundActive = Math.max(0, this._readBackgroundActive - 1);
+    else this._readForegroundActive = Math.max(0, this._readForegroundActive - 1);
+    this._drainReadQueue();
+  }
+
+  _promoteReadEntry(entry) {
+    if (entry.priority !== 'background' || entry.slotAcquired) return;
+    entry.priority = 'foreground';
+    const waiter = this._readQueue.find((item) => item.entry === entry);
+    if (waiter) {
+      waiter.priority = 'foreground';
+      this._readQueue.sort((a, b) => (a.priority === b.priority ? a.sequence - b.sequence : a.priority === 'foreground' ? -1 : 1));
+      this._drainReadQueue();
+    }
+  }
+
+  async _lerChunkCompartilhado(part, offset, state, signal, cacheKey, onRemoteChunk, priority = 'foreground') {
     let entry = this._readChunkInflight.get(cacheKey);
     if (!entry) {
       const controller = new AbortController();
-      entry = { controller, waiters: 0, done: false, promise: null };
+      entry = { controller, waiters: 0, done: false, promise: null, remoteCallbacks: new Set(), priority };
       entry.promise = (async () => {
-        await this._adquirirSlotLeitura(controller.signal);
+        await this._adquirirSlotLeitura(controller.signal, entry.priority, entry);
+        entry.slotAcquired = true;
+        entry.slotPriority = entry.priority;
+        entry.remoteAttempted = true;
+        const requestStarted = Date.now();
         try { return await this._getChunk(part, offset, state, controller.signal); }
-        finally { this._liberarSlotLeitura(); }
-      })().then((buf) => { this._guardarCacheRAM(cacheKey, buf); return buf; })
-        .finally(() => { entry.done = true; if (this._readChunkInflight.get(cacheKey) === entry) this._readChunkInflight.delete(cacheKey); });
+        finally {
+          this._readStats.latencySamplesMs ||= [];
+          this._readStats.latencySamplesMs.push(Math.max(0, Date.now() - requestStarted));
+          if (this._readStats.latencySamplesMs.length > 100) this._readStats.latencySamplesMs.shift();
+          this._liberarSlotLeitura(entry.slotPriority);
+        }
+      })().then((buf) => {
+        this._recordRemoteRead(buf.length);
+        this._prefetchStats ||= { remoteBytes: 0 };
+        if (entry.slotPriority === 'background') { this._readStats.backgroundRemoteBytes = (this._readStats.backgroundRemoteBytes || 0) + buf.length; this._prefetchStats.remoteBytes = (this._prefetchStats.remoteBytes || 0) + buf.length; }
+        else this._readStats.foregroundRemoteBytes = (this._readStats.foregroundRemoteBytes || 0) + buf.length;
+        // A shared Telegram chunk is one network transfer; attribute its bytes once to the first active reader.
+        const remoteCallback = entry.remoteCallbacks.values().next().value;
+        if (remoteCallback) { try { remoteCallback(buf.length); } catch {} }
+        this._guardarCacheRAM(cacheKey, buf);
+        return buf;
+      }).catch((error) => {
+        if (entry.remoteAttempted && error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR') this._readStats.remoteErrors++;
+        throw error;
+      }).finally(() => {
+        entry.done = true;
+        if (this._readChunkInflight.get(cacheKey) === entry) this._readChunkInflight.delete(cacheKey);
+      });
       entry.promise.catch(() => {});
       this._readChunkInflight.set(cacheKey, entry);
-    }
+    } else this._readStats.deduplicatedRequests = (this._readStats.deduplicatedRequests || 0) + 1;
+    if (onRemoteChunk) entry.remoteCallbacks.add(onRemoteChunk);
+    if (priority === 'foreground') this._promoteReadEntry(entry);
     entry.waiters++;
     try { return await awaitWithSignal(entry.promise, signal); }
     finally { entry.waiters--; if (!entry.waiters && !entry.done) entry.controller.abort(); }
   }
 
-  async _trecho(part, offset, state, signal) {
+  async _trecho(part, offset, state, signal, onRemoteChunk, onCacheEvent, priority = 'foreground') {
     checkAbort(signal);
     const cacheKey = this._chavePrev(part) + '@' + offset;
+    const markSource = (source) => { state.cacheSources ||= new Map(); state.cacheSources.set(offset, source); };
     const ram = this._lerCacheRAM(cacheKey);
-    if (ram) return ram;
+    if (ram) { markSource('cache'); this._readStats.cacheHits++; if (priority === 'background') this._prefetchStats.cacheHits++; if (onCacheEvent) onCacheEvent('hit'); return ram; }
     const anotar = (b) => { try { this._anotarRegiao(part, this._abrir(part, 0, b)); } catch {} };
     if (this.previas) {
-      const b = await this.previas.ler(this._chavePrev(part), offset);
+      const expected = Number.isFinite(part && part.size) && part.size > offset ? Math.min(CHUNK, part.size - offset) : null;
+      const b = await this.previas.ler(this._chavePrev(part), offset, expected);
       checkAbort(signal);
-      if (b) { this._guardarCacheRAM(cacheKey, b); if (offset === 0) anotar(b); return b; }
+      if (b) { markSource('cache'); this._readStats.cacheHits++; if (priority === 'background') this._prefetchStats.cacheHits++; if (onCacheEvent) onCacheEvent('hit'); this._guardarCacheRAM(cacheKey, b); if (offset === 0) anotar(b); return b; }
     }
-    const buf = await this._lerChunkCompartilhado(part, offset, state, signal, cacheKey);
+    markSource('remote');
+    this._readStats.cacheMisses++;
+    if (priority === 'background') this._prefetchStats.cacheMisses++;
+    if (onCacheEvent) onCacheEvent('miss');
+    const buf = await this._lerChunkCompartilhado(part, offset, state, signal, cacheKey, onRemoteChunk, priority);
     checkAbort(signal);
     if (offset === 0 && this.previas) anotar(buf);
     if (this._cacheavel(part, offset)) this.previas.gravar(this._chavePrev(part), offset, buf).catch(() => {});
@@ -614,7 +772,7 @@ class TelegramStorage {
    * dos arquivos que o Windows lê para miniaturas/propriedades (fotos, vídeos, músicas, PDF, Office, .exe).
    */
   preaquecer(arquivos) {
-    if (!this.previas) return;
+    if (!this.previas || !this._prefetchEnabled) return;
     const RE = /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|mp4|mkv|mov|avi|wmv|webm|m4v|3gp|mp3|m4a|flac|wav|ogg|opus|pdf|docx?|xlsx?|pptx?|exe|dll|epub|psd|zip|apk)$/i;
     const FIM = /\.(mp4|mov|m4v|3gp|mkv|webm|avi|pdf|docx|xlsx|pptx|epub|zip|apk)$/i; // índice/sumário no fim do arquivo
     const novos = [];
@@ -631,7 +789,10 @@ class TelegramStorage {
       }
     }
     if (!novos.length) return;
-    this._filaPrev = novos.concat(this._filaPrev).slice(0, 600); // pasta aberta agora tem prioridade
+    const merged = novos.concat(this._filaPrev); // current folder is first; stale queued prefetch is discarded below
+    this._filaPrev = merged.slice(0, 600);
+    for (const dropped of merged.slice(600)) { this._naFila.delete(dropped.k); this._prefetchStats.dropped++; }
+    this._prefetchStats.queued += novos.length;
     this._aquecerMensagens(novos.map((x) => x.part)).catch(() => {}).finally(() => this._rodarFila());
   }
 
@@ -647,7 +808,9 @@ class TelegramStorage {
       grupos.get(g).ids.push(pt.msgId);
     }
     for (const { ref, ids } of grupos.values()) {
+      if (!this._prefetchEnabled) return;
       for (let i = 0; i < ids.length; i += 100) {
+        if (!this._prefetchEnabled) return;
         const lote = ids.slice(i, i + 100);
         const msgs = await this.client.getMessages(this._peerDe(ref), { ids: lote });
         msgs.forEach((m) => {
@@ -658,11 +821,13 @@ class TelegramStorage {
   }
 
   _rodarFila() {
-    while (this._trabalhando < 3 && this._filaPrev.length) {
+    while (this._prefetchEnabled && this._trabalhando < 3 && this._filaPrev.length) {
       const x = this._filaPrev.shift();
+      const controller = new AbortController();
+      this._prefetchControllers.add(controller);
       this._trabalhando++;
       (async () => {
-        const buf = await this._trecho(x.part, x.o, {});
+        const buf = await this._trecho(x.part, x.o, {}, controller.signal, undefined, undefined, 'background');
         if (x.o === 0) { // .exe: já busca também o pedaço onde ficam os ícones
           let claro = null; try { claro = this._abrir(x.part, 0, buf); } catch {}
           const extra = this._anotarRegiao(x.part, claro).map((o) => ({ part: x.part, o, k: this._chavePrev(x.part) + '@' + o }))
@@ -670,12 +835,12 @@ class TelegramStorage {
           extra.forEach((y) => this._naFila.add(y.k));
           this._filaPrev = extra.concat(this._filaPrev);
         }
-      })().catch(() => {}).finally(() => { this._trabalhando--; this._naFila.delete(x.k); this._rodarFila(); });
+      })().then(() => { this._prefetchStats.completed++; }, () => { if (controller.signal.aborted) this._prefetchStats.cancelled++; else this._prefetchStats.failed++; }).finally(() => { this._prefetchControllers.delete(controller); this._trabalhando--; this._naFila.delete(x.k); this._rodarFila(); });
     }
   }
 
   /** Lê bytes [start, end] (inclusivo). A signal cancela retries e leituras pendentes quando o cliente fecha. */
-  async *readRange(part, start, end, { signal } = {}) {
+  async *readRange(part, start, end, { signal, onRemoteChunk, onCacheEvent, onServedChunk, priority = 'foreground' } = {}) {
     if (end < start) return;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -688,17 +853,17 @@ class TelegramStorage {
       checkAbort(controller.signal);
       if (part && part.cx && !this.chave) this._abrir(part, 0, Buffer.alloc(0)); // erro claro: falta a senha
       const first = Math.floor(start / CHUNK) * CHUNK;
-      const offsets = [];
-      for (let o = first; o <= end; o += CHUNK) offsets.push(o);
       const state = {};
       const pending = [];
-      let next = 0;
-      // The Windows shell reads many file headers; start serially, then parallelize contiguous reads.
+      let nextOffset = first;
+      const requestedChunks = Math.floor(end / CHUNK) - Math.floor(first / CHUNK) + 1;
+      // Keep the first probe serial for shell metadata reads, then adapt the pipeline to the requested span (max 4).
       let paralelo = 1, lidos = 0;
       const launch = () => {
-        while (!controller.signal.aborted && pending.length < paralelo && next < offsets.length) {
-          const o = offsets[next++];
-          const p = this._trecho(part, o, state, controller.signal);
+        while (!controller.signal.aborted && pending.length < paralelo && nextOffset <= end) {
+          const o = nextOffset;
+          nextOffset += CHUNK;
+          const p = this._trecho(part, o, state, controller.signal, onRemoteChunk, onCacheEvent, priority);
           p.catch(() => {}); // early consumer cancellation may leave a bounded in-flight request
           pending.push({ o, p });
         }
@@ -708,13 +873,19 @@ class TelegramStorage {
         checkAbort(controller.signal);
         const { o, p } = pending.shift();
         const raw = await p;
+        const chunkFromCache = state.cacheSources?.get(o) === 'cache';
+        state.cacheSources?.delete(o);
         checkAbort(controller.signal);
         const buf = this._abrir(part, o, raw);
-        if (++lidos >= 2) paralelo = PARALLEL;
+        lidos++;
+        if (lidos >= 2) paralelo = Math.min(PARALLEL, Math.max(1, requestedChunks - lidos));
         launch();
         const s = Math.max(start - o, 0);
         const e = Math.min(end - o + 1, buf.length);
-        if (s < e) yield buf.subarray(s, e);
+        if (s < e) {
+          if (onServedChunk) { try { onServedChunk({ offset: o + s, bytes: e - s, fromCache: chunkFromCache }); } catch {} }
+          yield buf.subarray(s, e);
+        }
         if (buf.length < CHUNK) { controller.abort(); break; } // EOF: cancel any speculative next chunk
       }
       completed = true;
@@ -790,6 +961,7 @@ class TelegramStorage {
   async disconnect() {
     try { await this.client.disconnect(); } catch {}
     if (this.previas) this.previas.close();
+    this.setPrefetchEnabled(false);
     for (const entry of this._readChunkInflight.values()) entry.controller.abort();
     this._readChunkInflight.clear();
     this._readChunks.clear(); this._readChunkBytes = 0;

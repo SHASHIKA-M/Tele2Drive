@@ -22,7 +22,7 @@ const siText = {
   'No files found.': 'ගොනු හමු නොවීය.', 'No transfers right now.': 'දැනට මාරු කිරීම් නැත.',
   'Recycle Bin is empty.': 'ප්‍රතිචක්‍රීකරණ බඳුන හිස්ය.', 'Search your drive index or mark files as favorites.': 'ඩ්‍රයිව් එකේ සොයන්න හෝ ගොනු ප්‍රියතම ලෙස සලකුණු කරන්න.',
   'Storage overview': 'ගබඩා සාරාංශය', 'Largest files': 'විශාලතම ගොනු', 'Recently added or changed': 'අලුතින් එක් කළ හෝ වෙනස් කළ ගොනු',
-  'See more...': 'තවත් බලන්න...', 'Show less': 'අඩුවෙන් පෙන්වන්න',
+  'See more...': 'තවත් බලන්න...', 'Show less': 'අඩුවෙන් පෙන්වන්න', 'Pause': 'විරාම කරන්න', 'Resume': 'නැවත අරඹන්න', 'Cancel': 'අවලංගු කරන්න', 'Extraction paused': 'Extract කිරීම විරාම කර ඇත', 'Extraction resumed': 'Extract කිරීම නැවත ආරම්භ විය', 'Extraction cancelled. Partial output removed.': 'Extract කිරීම අවලංගු කර අර්ධ ගොනු ඉවත් කළා.', 'Archive test cancelled.': 'Archive පරීක්ෂාව අවලංගු කළා.', 'Filter archives': 'සම්පීඩිත ගොනු පෙරහන් කරන්න', 'Extraction uses the installed 7-Zip/WinRAR command-line interface. Choose a local destination folder for each job; extracted files go into a new subfolder there. Pausing/resuming is supported, and cancelling removes that job\'s partial-output folder. The archive tool must support the archive format and split convention.': 'Extract කිරීම සඳහා ස්ථාපිත 7-Zip/WinRAR භාවිතා වේ. එක් එක් කාර්යයට පරිගණකයේ destination folder එකක් තෝරන්න; ගොනු එහි අලුත් subfolder එකකට යයි. Pause/resume කළ හැකි අතර cancel කළ විට එම කාර්යයේ අර්ධ ගොනු ඉවත් වේ. Archive tool එක එම format සහ split ක්‍රමයට සහාය විය යුතුය.', 'Search archives...': 'සම්පීඩිත ගොනු සොයන්න...', 'No archives match your filter.': 'ඔබේ පෙරහනට ගැළපෙන සම්පීඩිත ගොනු නැත.', 'No supported archives detected in the current index.': 'වත්මන් දර්ශකයේ සහාය දක්වන සම්පීඩිත ගොනු හමු නොවීය.',
   'files': 'ගොනු', 'folders': 'ෆෝල්ඩර', 'on Telegram': 'Telegram හි', 'mode': 'මාදිලිය',
   'Direct upload (recommended)': 'කෙළින්ම උඩුගත කිරීම (නිර්දේශිත)', 'With disk cache': 'ඩිස්ක් හැඹිලිය සමඟ',
   'How copies go to Telegram': 'ගොනු Telegram වෙත පිටපත් වන ආකාරය', 'Read cache (icons and thumbnails)': 'කියවීමේ හැඹිලිය (අයිකන සහ පෙරදසුන්)',
@@ -94,15 +94,83 @@ function mostrar(id) {
   for (const s of document.querySelectorAll('.tela')) s.classList.toggle('oculto', s.id !== id);
 }
 
+function drawTrend(canvas, series, maxValue, suffix = '') {
+  if (!canvas) return;
+  const width = Math.max(280, canvas.clientWidth || 280), height = 150, ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext('2d'); if (!ctx) return;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0); ctx.clearRect(0, 0, width, height);
+  const left = 64, right = width - 12, top = 18, bottom = height - 24;
+  ctx.font = '11px sans-serif'; ctx.fillStyle = '#9aa6b2'; ctx.strokeStyle = 'rgba(150, 165, 180, .18)';
+  for (let i = 0; i <= 4; i++) { const y = top + (bottom - top) * i / 4; ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke(); ctx.fillText(`${Math.round(maxValue * (4 - i) / 4)}${suffix}`, 4, y + 4); }
+  for (const item of series) {
+    const points = item.values || [];
+    if (!points.length) continue;
+    ctx.strokeStyle = item.color; ctx.lineWidth = 2; ctx.beginPath(); let started = false;
+    points.forEach((value, index) => {
+      if (!Number.isFinite(value)) { started = false; return; }
+      const x = left + (right - left) * (points.length <= 1 ? 1 : index / (points.length - 1));
+      const y = bottom - (bottom - top) * Math.max(0, Math.min(1, value / (maxValue || 1)));
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+  let legendX = left;
+  for (const item of series) { ctx.fillStyle = item.color; ctx.fillText(item.label, legendX, 12); legendX += ctx.measureText(item.label).width + 18; }
+}
+
+function renderPerformanceAnalytics(s) {
+  const perf = s.performance || {}, system = perf.system || {}, account = perf.accountHistory || [];
+  const sysHistory = system.history || [];
+  const currentCpu = system.appCpuPercent;
+  $('performanceSummary').textContent = `Tele2Drive main-process CPU ${Number.isFinite(currentCpu) ? `${currentCpu.toFixed(1)}%` : 'measuring'} · system CPU ${Number.isFinite(system.systemCpuPercent) ? `${system.systemCpuPercent.toFixed(1)}%` : 'measuring'} · process RAM ${fmt(system.rssBytes || 0)} (peak ${fmt(system.peakRssBytes || 0)}) · heap ${fmt(system.heapUsedBytes || 0)} · external/buffers ${fmt(system.externalBytes || 0)} / ${fmt(system.arrayBuffersBytes || 0)} · system memory used ${Number.isFinite(system.systemMemoryUsedPercent) ? `${system.systemMemoryUsedPercent.toFixed(1)}%` : 'n/a'}. OS-wide values use Node OS/process counters; history is bounded to the latest samples.`;
+  const cpuValues = (key) => sysHistory.map((x) => x[key]);
+  drawTrend($('performanceCpuChart'), [
+    { label: 'App CPU', color: '#34d399', values: cpuValues('appCpuPercent') },
+    { label: 'System CPU', color: '#f59e0b', values: cpuValues('systemCpuPercent') },
+  ], 100, '%');
+  const memoryMaxMB = Math.max(1, ...sysHistory.map((x) => Math.max(x.rssBytes || 0, x.heapUsedBytes || 0) / 1048576));
+  drawTrend($('performanceMemoryChart'), [
+    { label: 'Process RSS', color: '#38bdf8', values: sysHistory.map((x) => (x.rssBytes || 0) / 1048576) },
+    { label: 'JS heap', color: '#fb7185', values: sysHistory.map((x) => (x.heapUsedBytes || 0) / 1048576) },
+  ], memoryMaxMB, ' MB');
+  const rates = account.map((x) => Math.max(0, x.uploadBytesPerSecond || 0, x.remoteReadBytesPerSecond || 0) / 1024);
+  const maxRate = Math.max(1, ...rates);
+  drawTrend($('performanceNetworkChart'), [
+    { label: 'Telegram upload', color: '#60a5fa', values: account.map((x) => (x.uploadBytesPerSecond || 0) / 1024) },
+    { label: 'Remote read', color: '#c084fc', values: account.map((x) => (x.remoteReadBytesPerSecond || 0) / 1024) },
+  ], maxRate, ' KB/s');
+  const w = perf.webdav || {}, request = w.requests || {}, t = perf.telegramReads || {}, rc = perf.previewCache || {}, policy = perf.resourcePolicy || {};
+  $('performanceActivitySummary').textContent = `Telegram data measured: ${fmt(t.remoteBytes || 0)} fetched (all account readers, including prefetch) / ${fmt(request.write?.totalBytes || 0)} uploaded · observed requests: ${request.read?.active || 0} active WebDAV reads / ${t.active || 0} Telegram chunk reads (${t.queued || 0} queued) · ${request.write?.active || 0} active PUTs (${w.queuedUploads || 0} queued) · HTTP read latency ${request.read?.averageLatencyMs == null ? 'n/a' : `${Math.round(request.read.averageLatencyMs)} ms avg`} / write ${request.write?.averageLatencyMs == null ? 'n/a' : `${Math.round(request.write.averageLatencyMs)} ms avg`} · Telegram chunk latency ${t.remoteReadLatencyMs == null ? 'n/a' : `${Math.round(t.remoteReadLatencyMs)} ms avg (${t.remoteReadLatencySamples} samples)`} · read size ${fmt(request.read?.averageBytes || 0)} avg · access pattern ${request.read?.sequential || 0} sequential / ${request.read?.random || 0} random · RAM cache ${fmt(t.bytes || 0)} (evicted ${fmt(t.ramEvictedBytes || 0)}) · preview-cache evictions ${rc?.evictions || 0} (${fmt(rc?.evictedBytes || 0)}) · prefetch ${t.prefetch?.active || 0} active / ${t.prefetch?.queued || 0} queued · ${t.prefetch?.completed || 0} done / ${t.prefetch?.failed || 0} failed / ${t.prefetch?.cancelled || 0} cancelled; efficiency ${((t.prefetchEfficiency || 0) * 100).toFixed(1)}% · archive jobs ${account.at(-1)?.archiveJobs || 0} · sync ${account.at(-1)?.syncActive ? 'active' : 'idle'} · resource policy ${policy.profile || 'balanced'} / ${policy.pressure || 'normal'} · OS file handles not exposed by this WebDAV API.`;
+}
+
 function renderRecovery(s) {
+  renderPerformanceAnalytics(s);
   const d = s.diagnostics || {};
+  const p = s.performance || {}, tgRead = p.telegramReads || {}, webdav = p.webdav || {}, media = webdav.media || {}, preview = p.previewCache;
+  const floodSeconds = tgRead.floodWaitUntil ? Math.max(0, Math.ceil((tgRead.floodWaitUntil - Date.now()) / 1000)) : 0;
+  const driveStatus = !p.mountedDrive?.mounted ? 'not mounted' : p.mountedDrive.mode === 'rclone'
+    ? (p.mountedDrive.rcloneProcessAlive ? 'rclone process running (OS-level health not probed)' : 'rclone process unavailable')
+    : 'native WebDAV mount reported (OS-level health not probed)';
   const lines = [
     `Version: ${d.version || '—'}`, `Telegram: ${d.connection || '—'} · API key: ${d.apiKeySource || '—'}`,
-    `Drive: ${d.mounted || 'No'} · WinFsp: ${d.winfsp ? 'installed' : 'missing'} · rclone: ${d.rclone ? 'available' : 'missing'}`,
+    `Drive: ${d.mounted || 'No'} · WinFsp: ${d.winfsp ? 'installed' : 'missing'} · rclone: ${d.rclone ? 'available' : 'missing'} · health: ${driveStatus}`,
     `Encryption: ${d.encryptionEnabled ? (d.encryptionUnlocked ? 'on / unlocked' : 'on / locked') : 'off'}`,
     `Index: ${d.files || 0} file(s), ${fmt(d.bytes || 0)} · checksums: ${d.integrityCoverage?.verified || 0} verified / ${d.integrityCoverage?.legacy || 0} older files without checksum`,
     `Sync conflicts preserved: ${(s.syncConflicts || []).length} · active uploads: ${d.transfers?.active || 0} · queued uploads: ${d.transfers?.queued || 0}`,
+    `Remote reads: ${fmt(tgRead.remoteBytes || 0)} Telegram bytes fetched · ${fmt(tgRead.remoteBytesPerSecond || 0)}/s · ${webdav.activeReadRequests || 0} active WebDAV reads · ${tgRead.active || 0} active Telegram chunk reads / ${tgRead.queued || 0} queued`,
+    `Read cache: ${fmt(webdav.cacheBytesServed || 0)} WebDAV bytes served from chunk cache · ${((tgRead.cacheHitRatio || 0) * 100).toFixed(1)}% Telegram chunk lookups hit (${tgRead.cacheHits || 0} / ${tgRead.cacheMisses || 0} misses) · RAM ${fmt(tgRead.bytes || 0)} / ${fmt(tgRead.limit || 0)} · disk previews ${preview ? `${fmt(preview.bytes)} / ${fmt(preview.limite)} (${preview.hits || 0} hits, ${preview.misses || 0} misses)` : 'off'}`,
+    `Media range reads: ${media.activeRequests || 0} active / ${media.requests || 0} observed · ${fmt(media.remoteBytesFetched || 0)} Telegram bytes fetched (${fmt(media.remoteBytesPerSecond || 0)}/s) · ${fmt(media.responseBytes || 0)} response bytes · ${fmt(media.cacheBytesServed || 0)} cache-served (${((media.cacheByteRatio || 0) * 100).toFixed(1)}% bytes) · ${((media.cacheHitRatio || 0) * 100).toFixed(1)}% chunk lookups cached · ${media.seekRequests || 0} nonzero-offset requests · first-byte ${media.firstByteLatencyMs === null || media.firstByteLatencyMs === undefined ? 'n/a' : `${Math.round(media.firstByteLatencyMs)} ms`} · range-first-byte ${media.seekFirstByteLatencyMs === null || media.seekFirstByteLatencyMs === undefined ? 'n/a' : `${Math.round(media.seekFirstByteLatencyMs)} ms`} · ${media.errors || 0} read errors. Request-level only; shared Telegram chunks are attributed to the fetch initiator and playback buffering is not observable here.`,
+    `Uploads: ${fmt(webdav.uploadBytesPerSecond || 0)}/s · ${webdav.activeUploads || 0} active / ${webdav.queuedUploads || 0} queued · failures ${webdav.uploadFailures || 0} uploads / ${webdav.uploadCleanupErrors || 0} cleanup · read errors ${tgRead.networkErrors || 0} Telegram / ${webdav.networkErrors || 0} WebDAV`,
+    `WebDAV requests: ${webdav.requests?.read?.requests || 0} reads · ${webdav.requests?.read?.averageLatencyMs == null ? 'n/a' : `${Math.round(webdav.requests.read.averageLatencyMs)} ms average latency`} · avg size ${fmt(webdav.requests?.read?.averageBytes || 0)} · ${webdav.requests?.read?.sequential || 0} sequential / ${webdav.requests?.read?.random || 0} random · writes ${webdav.requests?.write?.requests || 0} (${webdav.requests?.write?.failed || 0} failed) · handles unavailable`,
+    `Resource policy: ${p.resourcePolicy?.profile || s.resourceProfile || 'balanced'} · pressure ${p.resourcePolicy?.pressure || 'normal'} · max Telegram reads ${p.resourcePolicy?.maxTelegramReads ?? 'n/a'} · background reads ${p.resourcePolicy?.maxBackgroundReads ?? 'n/a'} · upload slots ${p.resourcePolicy?.maxConcurrentUploads ?? 'n/a'} · optional prefetch ${tgRead.prefetch?.enabled ? 'enabled' : 'disabled'} (${tgRead.prefetch?.dropped || 0} stale queued jobs dropped) · in-flight duplicate requests shared ${tgRead.deduplicatedRequests || 0}`,
+    `Telegram FloodWait: ${floodSeconds ? `waiting (${floodSeconds}s remaining)` : 'none active'} · ${tgRead.floodWaits || 0} observed`,
+    `Active file handles: not exposed by the WebDAV/rclone API; active WebDAV reads above are request counts, not WinFsp handles.`,
+    `Top remote-read files: ${(webdav.files || []).slice(0, 5).map((file) => `${file.path} (${fmt(file.remoteBytes)} remote, ${file.cacheHits} cache hits / ${file.cacheMisses} misses)`).join(' · ') || 'no measured reads yet'}`,
     `Last sync: ${d.lastSync ? quando(d.lastSync) : 'never'}`,
+    `Measured health: account ${d.health?.account || 'unknown'} · Telegram transport ${d.health?.telegramTransport || 'not measured'} · WebDAV ${d.health?.webdav || 'not started'} · mount OS accessibility ${d.health?.driveMount?.osAccessibility || 'not probed'} · index ${d.health?.index || 'unknown'}`,
+    `Recovery: ${d.health?.reconnectAttempts || 0} current reconnect attempt(s) · last Telegram success ${d.health?.lastTelegramSuccessAt ? quando(d.health.lastTelegramSuccessAt) : 'not observed this run'} · last error ${d.health?.lastTelegramErrorAt ? quando(d.health.lastTelegramErrorAt) + ` (${d.health.lastTelegramError || 'details unavailable'})` : 'none observed'}`,
+    `Persistent upload journal: ${d.operationJournal?.available === false ? `unavailable — ${d.operationJournal.warning || 'review required'}` : `${d.operationJournal?.count || 0} retained operation(s) · ${Object.entries(d.operationJournal?.counts || {}).map(([state, count]) => `${state} ${count}`).join(' · ') || 'no entries'}`} · interrupted writes require manual verification; never replayed automatically.`,
   ];
   $('diagnostics').textContent = lines.join('\n');
   const check = s.integrityCheck;
@@ -156,35 +224,62 @@ async function searchLibrary() {
   }
 }
 let archiveExtractor = null;
+let archiveListExpanded = false;
 function renderArchives(s) {
   const list = $('archiveList'); if (!list) return;
-  const archives = s.archives || [];
+  list.classList.toggle('expanded', archiveListExpanded);
+  const allArchives = s.archives || [];
+  const query = $('archiveSearch').value.trim().toLocaleLowerCase();
+  const archives = allArchives.filter((archive) => !query || [archive.name, archive.family, archive.entryPath, ...archive.parts.map((p) => p.name)]
+    .some((value) => String(value || '').toLocaleLowerCase().includes(query)));
+  const visibleArchives = archiveListExpanded ? archives : archives.slice(0, 4);
   const rc = s.rangeCache;
   const cacheLabel = rc ? ` · RAM range cache ${fmt(rc.bytes)} / ${fmt(rc.limit)} · remote reads ${rc.active} active, ${rc.queued} queued` : '';
   $('archiveToolStatus').textContent = (archiveExtractor
     ? `Ready: ${archiveExtractor.kind === 'winrar' ? 'WinRAR' : '7-Zip'} · remote reads use the mounted drive.`
     : 'No supported 7-Zip or WinRAR command-line extractor was found. Install one and reopen this view.') + cacheLabel;
   list.replaceChildren();
-  if (!archives.length) list.innerHTML = '<p class="vazio">No supported archives detected in the current index.</p>';
-  for (const archive of archives) {
+  if (!archives.length) {
+    const empty = document.createElement('p'); empty.className = 'vazio';
+    const message = allArchives.length ? 'No archives match your filter.' : 'No supported archives detected in the current index.';
+    empty.textContent = s.language === 'si' ? siText[message] : message;
+    list.appendChild(empty);
+  }
+  for (const archive of visibleArchives) {
     const row = document.createElement('div'); row.className = 'archive-row';
     const info = document.createElement('div'); info.className = 'archive-info';
     const title = document.createElement('b'); title.textContent = archive.name;
-    const missingText = archive.complete ? '' : ` · ⚠ Missing volume(s): ${archive.missingVolumes.map((n) => n === 0 ? (archive.scheme === 'zip-z' ? '.zip' : '.rar') : `${archive.scheme === 'rar-part' ? 'part ' : 'volume '}${String(n).padStart(3, '0')}`).join(', ')}`;
-    const details = document.createElement('small'); details.textContent = `${archive.family} · ${archive.count} volume${archive.count === 1 ? '' : 's'} · ${fmt(archive.size)}${missingText} · ${archive.parts.map((p) => p.name).join(', ')}`;
+    const missingText = archive.missingVolumes?.length ? ` · ⚠ Missing volume(s): ${archive.missingVolumes.map((n) => n === 0 ? (archive.scheme === 'zip-z' ? '.zip' : '.rar') : `${archive.scheme === 'rar-part' ? 'part ' : 'volume '}${String(n).padStart(3, '0')}`).join(', ')}` : '';
+    const sourceText = archive.sourceIssues?.length ? ` · ⚠ Source index issue: ${archive.sourceIssues[0].reason}` : '';
+    const ambiguousText = archive.ambiguous ? ' · ⚠ Duplicate/conflicting volume names' : '';
+    const details = document.createElement('small'); details.textContent = `${archive.family} · ${archive.count} volume${archive.count === 1 ? '' : 's'} · ${fmt(archive.size)}${missingText}${sourceText}${ambiguousText} · ${archive.parts.map((p) => p.name).join(', ')}`;
     info.append(title, details);
     const actions = document.createElement('div'); actions.className = 'archive-actions';
+    const test = document.createElement('button'); test.className = 'sec'; test.textContent = 'Test';
+    test.disabled = !archiveExtractor || !s.mounted; test.title = !s.mounted ? 'Mount the drive first' : (!archiveExtractor ? 'Install 7-Zip or WinRAR' : 'Read the archive remotely and check its integrity without extracting it');
+    test.onclick = async () => {
+      if (!confirm('Testing reads the archive data from Telegram and may use network data close to the archive size. It does not create extracted files. Continue?')) return;
+      const job = await chamar(test, 'testArchive', archive.entryPath);
+      if (job) toast('Archive integrity test started.');
+    };
     const open = document.createElement('button'); open.className = 'sec'; open.textContent = 'Open';
     open.disabled = !s.mounted; open.title = 'Open the first archive volume with its Windows file association';
     open.onclick = async () => { const result = await chamar(open, 'openDriveFile', archive.entryPath); if (typeof result === 'string' && result) toast(result, true); };
     const extract = document.createElement('button'); extract.className = 'prim'; extract.textContent = 'Extract…';
     extract.disabled = !archiveExtractor || !s.mounted || !archive.complete;
-    extract.title = !archive.complete ? 'One or more archive volumes are missing' : (!s.mounted ? 'Mount the drive first' : (!archiveExtractor ? 'Install 7-Zip or WinRAR' : 'Choose a local extraction destination'));
+    extract.title = !archive.complete ? (archive.missingVolumes?.length ? 'One or more archive volumes are missing' : archive.ambiguous ? 'Duplicate or conflicting volume names make this set ambiguous' : 'One or more indexed volume sources could not be verified') : (!s.mounted ? 'Mount the drive first' : (!archiveExtractor ? 'Install 7-Zip or WinRAR' : 'Choose a local extraction destination'));
     extract.onclick = async () => {
       const job = await chamar(extract, 'extractArchive', archive.entryPath);
       if (job) toast(`Extraction started: ${archive.name}`);
     };
-    actions.append(open, extract); row.append(info, actions); list.appendChild(row);
+    actions.append(test, open, extract); row.append(info, actions); list.appendChild(row);
+  }
+  const more = $('archiveMore');
+  more.classList.toggle('oculto', archives.length <= 4);
+  if (archives.length > 4) {
+    const moreText = archiveListExpanded ? 'Show less' : 'See more...';
+    more.textContent = s.language === 'si' ? siText[moreText] : moreText;
+    more.setAttribute('aria-expanded', String(archiveListExpanded));
   }
   const jobs = $('archiveJobs'); jobs.replaceChildren();
   const active = s.archiveJobs || [];
@@ -193,16 +288,64 @@ function renderArchives(s) {
     const row = document.createElement('div'); row.className = 'archive-row';
     const info = document.createElement('div'); info.className = 'archive-info';
     const title = document.createElement('b'); title.textContent = `${j.archive.split(/[\\\\/]/).pop()} · ${j.status}`;
-    const details = document.createElement('small'); details.textContent = `${j.status === 'failed' ? (j.error || 'Extraction failed') : j.destination} · ${j.progress || 0}%`;
+    const details = document.createElement('small');
+    details.title = 'Telegram read counts remote bytes fetched for this archive job; repeated reads served from RAM are excluded. A remote chunk shared by concurrent readers is attributed to the request that started the fetch.';
+    const readStats = j.readStats ? ` · Telegram read ${fmt(j.readStats.bytes)} · ${fmt(j.readStats.bytesPerSecond)}/s · ${j.readStats.active} active${j.readStats.errors?.length ? ` · Read error: ${j.readStats.errors[j.readStats.errors.length - 1].message}` : ''}` : '';
+    const archiveMetrics = [
+      j.operation !== 'test' && Number.isFinite(j.outputBytes) ? `Output written ${fmt(j.outputBytes)}` : '',
+      j.operation !== 'test' && Number.isFinite(j.estimatedOutputBytes) ? `Estimated unpacked ${fmt(j.estimatedOutputBytes)}` : '',
+      Number.isFinite(j.availableBytesBefore) ? `${fmt(j.availableBytesBefore)} free before extraction` : '',
+    ].filter(Boolean).join(' · ');
+    const jobMetrics = `${archiveMetrics ? ` · ${archiveMetrics}` : ''}${readStats}`;
+    if (j.status === 'failed') details.textContent = [j.error || 'Archive operation failed', j.cleanupError, archiveMetrics, readStats].filter(Boolean).join(' · ');
+    else if (j.status === 'cancelling') details.textContent = `Stopping operation and removing partial output…${jobMetrics}`;
+    else if (j.status === 'cancelled') details.textContent = `${j.cleanupError || (j.outputDirectory ? 'Cancelled; partial output removed.' : 'Cancelled before output was created.')}${jobMetrics}`;
+    else if (j.operation === 'test' && j.status === 'completed') details.textContent = `Integrity test passed · no extracted files${readStats}`;
+    else if (j.operation === 'test') details.textContent = `Integrity test ${j.status}${readStats}`;
+    else details.textContent = `${j.outputDirectory || j.destination} · ${j.status}${jobMetrics}`;
     info.append(title, details); row.append(info);
-    if (j.status === 'running' || j.status === 'validating') {
-      const cancel = document.createElement('button'); cancel.className = 'sec'; cancel.textContent = 'Cancel';
-      cancel.onclick = () => chamar(cancel, 'cancelArchiveJob', j.id);
-      row.appendChild(cancel);
+    const actions = document.createElement('div'); actions.className = 'archive-actions';
+    const activeJob = ['running', 'testing', 'paused', 'validating', 'cancelling'].includes(j.status);
+    if (j.status === 'running' || j.status === 'testing' || j.status === 'paused') {
+      const control = document.createElement('button'); control.className = 'sec';
+      const label = j.status === 'paused' ? 'Resume' : 'Pause';
+      control.textContent = s.language === 'si' ? siText[label] : label;
+      control.disabled = !!j.controlBusy;
+      control.onclick = async () => {
+        const changed = await chamar(control, j.status === 'paused' ? 'resumeArchiveJob' : 'pauseArchiveJob', j.id);
+        if (changed) {
+          const message = j.status === 'paused' ? 'Extraction resumed' : 'Extraction paused';
+          toast(s.language === 'si' ? siText[message] : message);
+        }
+      };
+      actions.appendChild(control);
     }
+    if (activeJob && j.status !== 'cancelling') {
+      const cancel = document.createElement('button'); cancel.className = 'sec';
+      cancel.textContent = s.language === 'si' ? siText.Cancel : 'Cancel';
+      cancel.disabled = !!j.controlBusy;
+      cancel.onclick = async () => {
+        const result = await chamar(cancel, 'cancelArchiveJob', j.id);
+        if (result) {
+          const message = result.cleanupError ? `Cancelled, but partial output may remain: ${result.cleanupError}` : (j.operation === 'test' ? 'Archive test cancelled.' : 'Extraction cancelled. Partial output removed.');
+          toast(s.language === 'si' && !result.cleanupError ? siText[message] : message, !!result.cleanupError);
+        }
+      };
+      actions.appendChild(cancel);
+    }
+    if (actions.childElementCount) row.appendChild(actions);
     jobs.appendChild(row);
   }
 }
+$('archiveMore').addEventListener('click', () => {
+  archiveListExpanded = !archiveListExpanded;
+  if (!archiveListExpanded) $('archiveList').scrollTop = 0;
+  if (estado) renderArchives(estado);
+});
+$('archiveSearch').addEventListener('input', () => {
+  archiveListExpanded = false;
+  if (estado) renderArchives(estado);
+});
 
 function renderTrash(items = []) {
   const el = $('recycleList'); if (!el) return;
@@ -495,6 +638,7 @@ async function carregarOpcoes() {
   $('optNotifications').checked = o.transferNotifications !== false;
   $('optRecycleDays').value = String(o.recycleBinDays || 30);
   $('optCacheAge').value = String(o.cacheMaxAgeDays || 0);
+  $('optResourceProfile').value = ['performance', 'balanced', 'data-saver', 'custom'].includes(o.resourceProfile) ? o.resourceProfile : 'balanced';
   $('optCache').value = o.cacheSizeGB;
   const uploadLimit = $('optUploadLimit');
   if (![...uploadLimit.options].some((x) => Number(x.value) === o.uploadLimitKBps)) {
@@ -523,7 +667,7 @@ $('btSalvarOpc').onclick = async () => {
     if ((estado.activity || []).length) return toast('Finish active transfers before changing the drive letter.', true);
     if (!confirm(`Change the drive from ${mountedLetter}: to ${letter}:? Close files open from this drive first. It will briefly unmount and remount.`)) return;
   }
-  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, theme: $('optTheme').value, language: $('optLanguage').value, glass: $('optGlass').value, transferNotifications: $('optNotifications').checked, recycleBinDays: Number($('optRecycleDays').value), cacheMaxAgeDays: Number($('optCacheAge').value), cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), uploadLimitKBps: Number($('optUploadLimit').value), cachePreviasMB: Number($('optPrevias').value) };
+  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, theme: $('optTheme').value, language: $('optLanguage').value, glass: $('optGlass').value, transferNotifications: $('optNotifications').checked, recycleBinDays: Number($('optRecycleDays').value), cacheMaxAgeDays: Number($('optCacheAge').value), resourceProfile: $('optResourceProfile').value, cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), uploadLimitKBps: Number($('optUploadLimit').value), cachePreviasMB: Number($('optPrevias').value) };
   if (letter) o.letter = letter;
   if (pastaCacheEscolhida !== undefined) o.pastaCache = pastaCacheEscolhida;
   const r = await chamar($('btSalvarOpc'), 'salvarOpcoes', o);
