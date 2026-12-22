@@ -126,6 +126,7 @@ class Engine {
     if (lowMemory) Object.assign(limits, { readActive: 2, readBackground: 0, ramCacheBytes: 4 * 1024 * 1024, messageCacheEntries: 64 });
     limits.prefetchEnabled = profile !== 'data-saver' && !lowMemory && !high;
     this.tg.setResourceLimits(limits);
+    this._syncThumbnailPolicy();
     if (this.server) this.server.maxConcurrentUploads = lowMemory || high || elevated ? 1 : 2;
   }
 
@@ -159,6 +160,13 @@ class Engine {
     this.saveConfig(this.config);
     this._emit();
     return this.config.resourceProfile;
+  }
+
+  _syncThumbnailPolicy() {
+    if (!this.miniaturas || !this.mounter) return;
+    const shouldRun = this.mounter.mode === 'rclone' && this.config.miniaturas !== false && this._resourceProfile() !== 'low-memory';
+    if (shouldRun && !this.miniaturas.ativo) this.miniaturas.iniciar(2000);
+    else if (!shouldRun && this.miniaturas.ativo) this.miniaturas.parar();
   }
 
   _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
@@ -229,7 +237,7 @@ class Engine {
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
-      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },
+      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false, pausadoPorPerfil: this.config.miniaturas !== false && this._resourceProfile() === 'low-memory' },
       archives: this._archiveCatalog(),
       archiveJobs: this._archiveJobsState(),
       rangeCache: this.tg && typeof this.tg.readCacheInfo === 'function' ? this.tg.readCacheInfo() : null,
@@ -777,7 +785,7 @@ class Engine {
     }
     const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'Tele2Drive', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
     this.status = 'montado';
-    if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
+    this._syncThumbnailPolicy();
     this._limparDisco(r.mode === 'rclone' && this.config.modoEnvio === 'cache');
     this.log(`Drive ${r.letter}: mounted (${r.mode === 'rclone' ? 'full mode' : 'native mode'}).`);
     this._emit();
@@ -1052,8 +1060,7 @@ class Engine {
   setMiniaturas(ligado) {
     this.config.miniaturas = !!ligado;
     this.saveConfig(this.config);
-    if (!ligado) this.miniaturas.parar();
-    else if (this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
+    this._syncThumbnailPolicy();
     this._emit();
   }
 
