@@ -1,10 +1,7 @@
 'use strict';
-// Pré-carregador de ícones e miniaturas.
-// O que deixa a pasta lenta não é a lista de arquivos (essa é instantânea): é o Windows abrindo cada
-// arquivo para desenhar a miniatura (fotos, vídeos, PDF, Office) ou tirar o ícone de dentro do .exe.
-// Aqui um processo separado, em prioridade baixa, pede ao próprio Windows para gerar essas miniaturas
-// e ícones de toda a unidade, um arquivo por vez. Ele guarda no cache dele (thumbcache/iconcache), que
-// sobrevive a reinícios — então, ao abrir a pasta, os ícones já aparecem prontos.
+// Optional, throttled thumbnail helper for the folder the user just opened.
+// It asks Windows to generate icons/previews at below-normal priority, in small batches, and never
+// crawls the full drive. Windows keeps its own thumbcache/iconcache; ordinary on-demand reads still work.
 // IMPORTANTE: roda em outro processo (powershell) porque este processo serve a unidade.
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -13,8 +10,10 @@ const path = require('path');
 const os = require('os');
 
 const EXT = /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|mp4|mkv|mov|avi|wmv|webm|m4v|3gp|mp3|m4a|flac|wma|pdf|docx|xlsx|pptx|exe|epub|psd|svg)$/i;
-const LOTE = 40;
-const SEM_RESPOSTA = 3 * 60 * 1000; // arquivo travado: pula
+const LOTE = 12;
+const LIMITE_PASTA = 120;
+const ESPERA_LOTE_MS = 5000;
+const SEM_RESPOSTA = 3 * 60 * 1000; // arquivo travado: pula; retry occurs when the folder is opened again
 const VALIDADE = 30 * 24 * 3600 * 1000; // refaz depois de 30 dias (o Windows pode ter limpado o cache dele)
 
 // Só ASCII (o PowerShell 5.1 lê .ps1 sem BOM como ANSI).
@@ -91,13 +90,13 @@ class Miniaturas {
     if (this.ativo) return;
     this.ativo = true;
     clearTimeout(this._t1);
+    // Do not crawl the index in the background. Work is queued only when a folder is opened.
     this._t1 = setTimeout(() => this._ciclo(), atraso);
-    this._t = setInterval(() => this._ciclo(), 10 * 60 * 1000); // arquivos novos
   }
 
   parar() {
     this.ativo = false;
-    clearTimeout(this._t1); clearTimeout(this._t2); clearInterval(this._t);
+    clearTimeout(this._t1); clearTimeout(this._t2);
     this._matar();
     this._salvar();
     this.onChange();
@@ -109,29 +108,35 @@ class Miniaturas {
     if (p && p.pid) { try { p.kill(); } catch {} spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {}); }
   }
 
-  /** Pasta aberta agora: os arquivos dela passam na frente. */
+  /** Queue thumbnails only for files in a folder that the user opened. */
   priorizar(arquivos) {
     if (!this.ativo) return;
-    const novos = arquivos.filter((n) => n.type === 'file' && EXT.test(n.path) && !this.feitos.has(chave(n))).map((n) => n.path);
-    if (!novos.length) return;
-    const ja = new Set(novos);
-    this.prioridade = novos.concat(this.prioridade.filter((p) => !ja.has(p))).slice(0, 500);
-    if (!this.proc) { clearTimeout(this._t1); this._t1 = setTimeout(() => this._ciclo(), 3000); }
+    const novos = arquivos.filter((n) => n.type === 'file' && n.size > 0 && EXT.test(n.path) && !this.feitos.has(chave(n))).map((n) => n.path);
+    // Replace stale work from a previously opened folder; favor what the user is viewing now.
+    this.prioridade = novos.slice(0, LIMITE_PASTA);
+    if (!this.prioridade.length) {
+      if (!this.proc) clearTimeout(this._t1);
+      return;
+    }
+    if (!this.proc) { clearTimeout(this._t1); this._t1 = setTimeout(() => this._ciclo(), 1500); }
   }
 
   _candidatos() {
-    const todos = [];
-    for (const n of this.index.nodes.values()) if (n.type === 'file' && n.size > 0 && EXT.test(n.path)) todos.push(n);
-    const pend = todos.filter((n) => !this.feitos.has(chave(n)));
-    this._info = { feitos: todos.length - pend.length, total: todos.length };
-    const porPath = new Map(pend.map((n) => [n.path, n]));
-    const lote = [];
-    for (const p of this.prioridade) { const n = porPath.get(p); if (n) { lote.push(n); porPath.delete(p); } if (lote.length >= LOTE) break; }
-    this.prioridade = this.prioridade.filter((p) => porPath.has(p));
-    if (lote.length < LOTE) {
-      const resto = [...porPath.values()].sort((a, b) => (b.mtime || 0) - (a.mtime || 0)); // mais recentes primeiro
-      lote.push(...resto.slice(0, LOTE - lote.length));
+    if (!this.prioridade.length) return [];
+    const wanted = new Set(this.prioridade);
+    const porPath = new Map();
+    for (const n of this.index.nodes.values()) {
+      if (wanted.has(n.path) && n.type === 'file' && n.size > 0 && EXT.test(n.path) && !this.feitos.has(chave(n))) porPath.set(n.path, n);
     }
+    const lote = [];
+    for (const p of this.prioridade) {
+      const n = porPath.get(p);
+      if (n) lote.push(n);
+      if (lote.length >= LOTE) break;
+    }
+    const selecionados = new Set(lote.map((n) => n.path));
+    this.prioridade = this.prioridade.filter((p) => porPath.has(p) && !selecionados.has(p));
+    this._info.total = Math.max(this._info.feitos, this._info.feitos + this.prioridade.length + lote.length);
     return lote;
   }
 
@@ -162,7 +167,13 @@ class Miniaturas {
         const linha = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
         let m;
         if ((m = /^A (\d+)/.exec(linha))) { atual = Number(m[1]); this.atual = lote[atual] && lote[atual].path; }
-        else if ((m = /^R (\d+)/.exec(linha))) { marcar(Number(m[1])); this.onChange(); }
+        else if ((m = /^R (\d+) (-?\d+)/.exec(linha))) {
+          const result = Number(m[2]);
+          // Mark only successful shell thumbnail generations. Transient failures can retry
+          // the next time the user opens that folder instead of being hidden for 30 days.
+          if (result === 1 || result === 2) marcar(Number(m[1]));
+          this.onChange();
+        }
       }
     });
     let acordar = null;
@@ -170,8 +181,7 @@ class Miniaturas {
       if (Date.now() - ultimo <= SEM_RESPOSTA) return;
       clearInterval(vigia);
       const i = Math.max(atual, 0);
-      this.log('Thumbnails: file took too long, skipping:', (lote[i] && lote[i].path) || '?');
-      marcar(i);
+      this.log('Thumbnails: file took too long, skipping until its folder is opened again:', (lote[i] && lote[i].path) || '?');
       this._matar();
       // um processo preso numa leitura da unidade pode demorar a sair: segue a vida depois de 30 s
       setTimeout(() => acordar && acordar(), 30000);
@@ -183,7 +193,10 @@ class Miniaturas {
     this.atual = null;
     this._salvar();
     this.onChange();
-    if (this.ativo && this.letra()) { clearTimeout(this._t2); this._t2 = setTimeout(() => this._ciclo(), 1500); }
+    if (this.ativo && this.letra() && this.prioridade.length) {
+      clearTimeout(this._t2);
+      this._t2 = setTimeout(() => this._ciclo(), ESPERA_LOTE_MS);
+    }
   }
 
   _salvar() {
