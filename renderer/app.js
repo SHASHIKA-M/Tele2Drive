@@ -470,7 +470,7 @@ function render(s) {
   $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
-  $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off. Windows can still create thumbnails on demand.' : mi.pausadoPorPerfil ? 'Paused by Low resource profile to reduce RAM and CPU; Windows can still create thumbnails on demand.' : !s.mounted ? 'Available when the drive is mounted.'
+  $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off. Windows can still create thumbnails on demand.' : mi.pausadoPorPerfil ? 'Paused by Low RAM & CPU profile; Windows can still create thumbnails on demand.' : mi.pausadoPorRecursos ? 'Paused while measured system resource pressure is high; it resumes when pressure eases.' : !s.mounted ? 'Available when the drive is mounted.'
     : mi.rodando ? 'Preparing thumbnails from the folder you opened…' : 'Idle; only opened folders are prepared, in small batches.';
   $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${s.previas.arquivos.toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
