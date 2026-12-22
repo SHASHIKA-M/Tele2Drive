@@ -62,6 +62,20 @@ const { Engine } = require('../src/engine');
   lowProfile = 'balanced';
   Engine.prototype._syncThumbnailPolicy.call(lowMemoryEngine);
   assert.strictEqual(thumbnailStarts, 1, 'thumbnail generation resumes when leaving low-memory profile');
+
+  let systemLimits;
+  const cpuThumbs = { ativo: true, parar() { this.ativo = false; }, iniciar() { this.ativo = true; } };
+  const systemPressureEngine = { tg: { setResourceLimits: (limits) => { systemLimits = limits; } }, server: { maxConcurrentUploads: 2 }, _syncThumbnailPolicy: Engine.prototype._syncThumbnailPolicy, mounter: { mode: 'rclone' }, miniaturas: cpuThumbs, config: { miniaturas: true }, _resourceProfile: () => 'balanced', _resourcePressure: 'normal', _pressureRelaxCount: 0 };
+  Engine.prototype._applyResourcePolicy.call(systemPressureEngine, { appCpuPercent: 10, systemCpuPercent: 80, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
+  assert.strictEqual(systemPressureEngine._resourcePressure, 'elevated', 'system CPU pressure is considered even when app CPU is low');
+  assert.strictEqual(cpuThumbs.ativo, false, 'measured system pressure pauses optional thumbnail work');
+  Engine.prototype._applyResourcePolicy.call(systemPressureEngine, { appCpuPercent: 10, systemCpuPercent: 95, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
+  assert.strictEqual(systemPressureEngine._resourcePressure, 'high');
+  assert.strictEqual(systemLimits.readBackground, 0);
+  for (let i = 0; i < 3; i++) Engine.prototype._applyResourcePolicy.call(systemPressureEngine, { appCpuPercent: 10, systemCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
+  assert.strictEqual(systemPressureEngine._resourcePressure, 'normal');
+  assert.strictEqual(cpuThumbs.ativo, true, 'thumbnail work resumes after system pressure eases');
+
   for (let i = 0; i < 2; i++) Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
   assert.strictEqual(policyEngine._resourcePressure, 'high', 'resource relief waits for sustained low-pressure samples to avoid oscillation');
   Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });

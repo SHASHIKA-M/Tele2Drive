@@ -107,9 +107,10 @@ class Engine {
   _applyResourcePolicy(system = this.performanceMonitor.snapshot()) {
     if (!this.tg || typeof this.tg.setResourceLimits !== 'function') return;
     const rss = system.rssBytes || 0, free = system.systemMemoryFreeBytes || 0;
-    const cpu = system.appCpuPercent || 0;
-    const high = cpu >= 88 || rss >= 1536 * 1024 * 1024 || (free > 0 && free < 512 * 1024 * 1024);
-    const elevated = !high && (cpu >= 72 || rss >= 1024 * 1024 * 1024 || (free > 0 && free < 1024 * 1024 * 1024));
+    const appCpu = Number.isFinite(system.appCpuPercent) ? system.appCpuPercent : 0;
+    const systemCpu = Number.isFinite(system.systemCpuPercent) ? system.systemCpuPercent : 0;
+    const high = appCpu >= 88 || systemCpu >= 90 || rss >= 1536 * 1024 * 1024 || (free > 0 && free < 512 * 1024 * 1024);
+    const elevated = !high && (appCpu >= 72 || systemCpu >= 75 || rss >= 1024 * 1024 * 1024 || (free > 0 && free < 1024 * 1024 * 1024));
     const observedMode = high ? 'high' : elevated ? 'elevated' : 'normal';
     const rank = { normal: 0, elevated: 1, high: 2 };
     if (rank[observedMode] > rank[this._resourcePressure]) { this._resourcePressure = observedMode; this._pressureRelaxCount = 0; }
@@ -164,7 +165,7 @@ class Engine {
 
   _syncThumbnailPolicy() {
     if (!this.miniaturas || !this.mounter) return;
-    const shouldRun = this.mounter.mode === 'rclone' && this.config.miniaturas !== false && this._resourceProfile() !== 'low-memory';
+    const shouldRun = this.mounter.mode === 'rclone' && this.config.miniaturas !== false && this._resourceProfile() !== 'low-memory' && this._resourcePressure === 'normal';
     if (shouldRun && !this.miniaturas.ativo) this.miniaturas.iniciar(2000);
     else if (!shouldRun && this.miniaturas.ativo) this.miniaturas.parar();
   }
@@ -237,7 +238,7 @@ class Engine {
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
-      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false, pausadoPorPerfil: this.config.miniaturas !== false && this._resourceProfile() === 'low-memory' },
+      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false, pausadoPorPerfil: this.config.miniaturas !== false && this._resourceProfile() === 'low-memory', pausadoPorRecursos: this.config.miniaturas !== false && this._resourceProfile() !== 'low-memory' && this._resourcePressure !== 'normal' },
       archives: this._archiveCatalog(),
       archiveJobs: this._archiveJobsState(),
       rangeCache: this.tg && typeof this.tg.readCacheInfo === 'function' ? this.tg.readCacheInfo() : null,
