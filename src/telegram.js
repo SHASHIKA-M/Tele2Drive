@@ -21,6 +21,30 @@ const PARALLEL = 4;
 const UP_PARTE = 512 * 1024;            // tamanho de cada pedaço enviado (máximo do Telegram)
 const UP_GRANDE = 10 * 1024 * 1024;     // acima disso o Telegram exige o envio "grande"
 const UP_PARALELO = 6;                  // pedaços enviados ao mesmo tempo
+const RAM_READ_CACHE_MAX = 32 * 1024 * 1024; // bounded hot-range cache, per Telegram account
+
+function abortError() { return Object.assign(new Error('Remote read cancelled.'), { name: 'AbortError', code: 'ABORT_ERR' }); }
+function checkAbort(signal) { if (signal && signal.aborted) throw abortError(); }
+function delayAbortable(ms, signal) {
+  checkAbort(signal);
+  return new Promise((resolve, reject) => {
+    const finish = (fn, value) => { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); fn(value); };
+    const onAbort = () => finish(reject, abortError());
+    const timer = setTimeout(() => finish(resolve), ms);
+    if (signal) { signal.addEventListener('abort', onAbort, { once: true }); if (signal.aborted) onAbort(); }
+  });
+}
+function awaitWithSignal(promise, signal) {
+  checkAbort(signal);
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const finish = (fn, value) => { signal.removeEventListener('abort', onAbort); fn(value); };
+    const onAbort = () => finish(reject, abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then((value) => finish(resolve, value), (error) => finish(reject, error));
+    if (signal.aborted) onAbort();
+  });
+}
 
 /** Onde ficam os recursos (ícones) de um .exe/.dll: lê o cabeçalho PE do 1º trecho. */
 function regiaoIconesPE(buf) {
@@ -57,6 +81,10 @@ class TelegramStorage {
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
     this._msgCache = new Map(); // msgId -> {msg, at}
+    this._readChunks = new Map(); // key -> {buf, at}; LRU bounded to RAM_READ_CACHE_MAX
+    this._readChunkInflight = new Map(); // exact-offset Telegram reads shared across concurrent WebDAV clients
+    this._readChunkBytes = 0;
+    this._readActive = 0; this._readQueue = []; this._maxReadActive = 8; this._maxReadQueue = 64;
     this._login = null;
     this.previas = cacheDir ? new Previas(cacheDir, undefined, cacheMaxAgeDays) : null;
     this._filaPrev = [];
@@ -68,6 +96,8 @@ class TelegramStorage {
   }
 
   sessionString() { return this.client.session.save(); }
+
+  readCacheInfo() { return { bytes: this._readChunkBytes, limit: RAM_READ_CACHE_MAX, chunks: this._readChunks.size, inFlight: this._readChunkInflight.size, active: this._readActive, queued: this._readQueue.length }; }
 
   async connect() { await this.client.connect(); }
 
@@ -433,13 +463,16 @@ class TelegramStorage {
     return { dcId: ph.dcId, loc: new Api.InputPhotoFileLocation({ id: ph.id, accessHash: ph.accessHash, fileReference: ph.fileReference, thumbSize: thumb }) };
   }
 
-  async _getChunk(part, offset, state) {
+  async _getChunk(part, offset, state, signal) {
     for (let attempt = 0; attempt < 5; attempt++) {
+      checkAbort(signal);
       try {
         const msg = await this._message(part, attempt > 0 && state.refRefresh);
+        checkAbort(signal);
         const { dcId: dcDoc, loc } = this._localizacao(msg, part);
         const dcId = state.dcId || dcDoc;
         const sender = await this.client.getSender(dcId);
+        checkAbort(signal);
         const r = await this.client.invokeWithSender(new Api.upload.GetFile({
           location: loc,
           offset: bigInt(offset),
@@ -447,14 +480,16 @@ class TelegramStorage {
           precise: false,
           cdnSupported: false,
         }), sender);
+        checkAbort(signal);
         return Buffer.from(r.bytes);
       } catch (e) {
+        if (signal && signal.aborted || e.code === 'ABORT_ERR') throw abortError();
         const m = e.errorMessage || '';
         if (e.code === 'ENOENT') throw e;
         if (m.startsWith('FILE_REFERENCE')) { state.refRefresh = true; continue; }
         if (e.newDc || m.startsWith('FILE_MIGRATE')) { state.dcId = e.newDc; continue; }
-        if (e.seconds) { await new Promise((r) => setTimeout(r, Math.min(e.seconds, 30) * 1000)); continue; }
-        if (attempt < 4) { await new Promise((r) => setTimeout(r, 500 * (attempt + 1))); continue; }
+        if (e.seconds) { await delayAbortable(Math.min(e.seconds, 30) * 1000, signal); continue; }
+        if (attempt < 4) { await delayAbortable(500 * (attempt + 1), signal); continue; }
         throw e;
       }
     }
@@ -491,10 +526,84 @@ class TelegramStorage {
     return offs;
   }
 
-  async _trecho(part, offset, state) {
+  _lerCacheRAM(key) {
+    const item = this._readChunks.get(key);
+    if (!item) return null;
+    this._readChunks.delete(key);
+    item.at = Date.now();
+    this._readChunks.set(key, item); // LRU touch
+    return item.buf;
+  }
+
+  _guardarCacheRAM(key, buf) {
+    if (!buf || !buf.length || buf.length > RAM_READ_CACHE_MAX) return;
+    const previous = this._readChunks.get(key);
+    if (previous) { this._readChunkBytes -= previous.buf.length; this._readChunks.delete(key); }
+    const copy = Buffer.from(buf);
+    this._readChunks.set(key, { buf: copy, at: Date.now() });
+    this._readChunkBytes += copy.length;
+    while (this._readChunkBytes > RAM_READ_CACHE_MAX && this._readChunks.size) {
+      const oldestKey = this._readChunks.keys().next().value;
+      const oldest = this._readChunks.get(oldestKey);
+      this._readChunks.delete(oldestKey);
+      this._readChunkBytes -= oldest.buf.length;
+    }
+  }
+
+  _adquirirSlotLeitura(signal) {
+    checkAbort(signal);
+    if (this._readActive < this._maxReadActive) { this._readActive++; return Promise.resolve(); }
+    if (this._readQueue.length >= this._maxReadQueue) throw Object.assign(new Error('Too many concurrent remote reads; try again shortly.'), { code: 'EBUSY' });
+    return new Promise((resolve, reject) => {
+      const waiter = { signal, resolve: () => { signal?.removeEventListener('abort', onAbort); this._readActive++; resolve(); }, reject: (e) => { signal?.removeEventListener('abort', onAbort); reject(e); } };
+      const onAbort = () => { const i = this._readQueue.indexOf(waiter); if (i >= 0) this._readQueue.splice(i, 1); waiter.reject(abortError()); };
+      this._readQueue.push(waiter);
+      if (signal) { signal.addEventListener('abort', onAbort, { once: true }); if (signal.aborted) onAbort(); }
+    });
+  }
+
+  _liberarSlotLeitura() {
+    this._readActive = Math.max(0, this._readActive - 1);
+    while (this._readQueue.length) {
+      const waiter = this._readQueue.shift();
+      if (waiter.signal?.aborted) { waiter.reject(abortError()); continue; }
+      waiter.resolve();
+      break;
+    }
+  }
+
+  async _lerChunkCompartilhado(part, offset, state, signal, cacheKey) {
+    let entry = this._readChunkInflight.get(cacheKey);
+    if (!entry) {
+      const controller = new AbortController();
+      entry = { controller, waiters: 0, done: false, promise: null };
+      entry.promise = (async () => {
+        await this._adquirirSlotLeitura(controller.signal);
+        try { return await this._getChunk(part, offset, state, controller.signal); }
+        finally { this._liberarSlotLeitura(); }
+      })().then((buf) => { this._guardarCacheRAM(cacheKey, buf); return buf; })
+        .finally(() => { entry.done = true; if (this._readChunkInflight.get(cacheKey) === entry) this._readChunkInflight.delete(cacheKey); });
+      entry.promise.catch(() => {});
+      this._readChunkInflight.set(cacheKey, entry);
+    }
+    entry.waiters++;
+    try { return await awaitWithSignal(entry.promise, signal); }
+    finally { entry.waiters--; if (!entry.waiters && !entry.done) entry.controller.abort(); }
+  }
+
+  async _trecho(part, offset, state, signal) {
+    checkAbort(signal);
+    const cacheKey = this._chavePrev(part) + '@' + offset;
+    const ram = this._lerCacheRAM(cacheKey);
+    if (ram) return ram;
     const anotar = (b) => { try { this._anotarRegiao(part, this._abrir(part, 0, b)); } catch {} };
-    if (this.previas) { const b = await this.previas.ler(this._chavePrev(part), offset); if (b) { if (offset === 0) anotar(b); return b; } }
-    const buf = await this._getChunk(part, offset, state);
+    if (this.previas) {
+      const b = await this.previas.ler(this._chavePrev(part), offset);
+      checkAbort(signal);
+      if (b) { this._guardarCacheRAM(cacheKey, b); if (offset === 0) anotar(b); return b; }
+    }
+    const buf = await this._lerChunkCompartilhado(part, offset, state, signal, cacheKey);
+    checkAbort(signal);
     if (offset === 0 && this.previas) anotar(buf);
     if (this._cacheavel(part, offset)) this.previas.gravar(this._chavePrev(part), offset, buf).catch(() => {});
     return buf;
@@ -565,30 +674,53 @@ class TelegramStorage {
     }
   }
 
-  /** Lê bytes [start, end] (inclusivo) de uma parte. Gerador assíncrono de Buffers, com downloads em paralelo. */
-  async *readRange(part, start, end) {
+  /** Lê bytes [start, end] (inclusivo). A signal cancela retries e leituras pendentes quando o cliente fecha. */
+  async *readRange(part, start, end, { signal } = {}) {
     if (end < start) return;
-    if (part && part.cx && !this.chave) this._abrir(part, 0, Buffer.alloc(0)); // erro claro: falta a senha
-    const first = Math.floor(start / CHUNK) * CHUNK;
-    const offsets = [];
-    for (let o = first; o <= end; o += CHUNK) offsets.push(o);
-    const state = {};
-    const pending = [];
-    let next = 0;
-    // O Windows lê só o começo de dezenas de arquivos para montar ícones/miniaturas: 1 pedaço por vez
-    // até ficar claro que é uma leitura contínua (cópia/vídeo), aí baixa 4 em paralelo.
-    let paralelo = 1, lidos = 0;
-    const launch = () => { while (pending.length < paralelo && next < offsets.length) { const o = offsets[next++]; pending.push({ o, p: this._trecho(part, o, state) }); } };
-    launch();
-    while (pending.length) {
-      const { o, p } = pending.shift();
-      let buf = this._abrir(part, o, await p);
-      if (++lidos >= 2) paralelo = PARALLEL;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    }
+    let completed = false;
+    try {
+      checkAbort(controller.signal);
+      if (part && part.cx && !this.chave) this._abrir(part, 0, Buffer.alloc(0)); // erro claro: falta a senha
+      const first = Math.floor(start / CHUNK) * CHUNK;
+      const offsets = [];
+      for (let o = first; o <= end; o += CHUNK) offsets.push(o);
+      const state = {};
+      const pending = [];
+      let next = 0;
+      // The Windows shell reads many file headers; start serially, then parallelize contiguous reads.
+      let paralelo = 1, lidos = 0;
+      const launch = () => {
+        while (!controller.signal.aborted && pending.length < paralelo && next < offsets.length) {
+          const o = offsets[next++];
+          const p = this._trecho(part, o, state, controller.signal);
+          p.catch(() => {}); // early consumer cancellation may leave a bounded in-flight request
+          pending.push({ o, p });
+        }
+      };
       launch();
-      const s = Math.max(start - o, 0);
-      const e = Math.min(end - o + 1, buf.length);
-      if (s < e) yield buf.subarray(s, e);
-      if (buf.length < CHUNK) break; // fim do arquivo
+      while (pending.length) {
+        checkAbort(controller.signal);
+        const { o, p } = pending.shift();
+        const raw = await p;
+        checkAbort(controller.signal);
+        const buf = this._abrir(part, o, raw);
+        if (++lidos >= 2) paralelo = PARALLEL;
+        launch();
+        const s = Math.max(start - o, 0);
+        const e = Math.min(end - o + 1, buf.length);
+        if (s < e) yield buf.subarray(s, e);
+        if (buf.length < CHUNK) { controller.abort(); break; } // EOF: cancel any speculative next chunk
+      }
+      completed = true;
+    } finally {
+      if (!completed) controller.abort();
+      if (signal) signal.removeEventListener('abort', abort);
     }
   }
 
@@ -655,7 +787,13 @@ class TelegramStorage {
     return { msgId: best.id, data };
   }
 
-  async disconnect() { try { await this.client.disconnect(); } catch {} if (this.previas) this.previas.close(); }
+  async disconnect() {
+    try { await this.client.disconnect(); } catch {}
+    if (this.previas) this.previas.close();
+    for (const entry of this._readChunkInflight.values()) entry.controller.abort();
+    this._readChunkInflight.clear();
+    this._readChunks.clear(); this._readChunkBytes = 0;
+  }
 }
 
 function maiorFoto(ph) {

@@ -473,6 +473,13 @@ ipcMain.handle('cancelUpload', wrap((id) => engine.cancelUpload(id)));
 ipcMain.handle('searchFiles', wrap((o) => engine.searchFiles(o)));
 ipcMain.handle('setFavorite', wrap((p, favorite) => engine.setFavorite(p, favorite)));
 ipcMain.handle('openDriveFile', wrap((p) => shell.openPath(engine.driveFilePath(p))));
+ipcMain.handle('archiveCenter', wrap(() => engine.archiveCenter()));
+ipcMain.handle('extractArchive', wrap(async (p) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose local extraction destination', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return engine.extractArchive(p, r.filePaths[0]);
+}));
+ipcMain.handle('cancelArchiveJob', wrap((id) => engine.cancelArchiveJob(id)));
 ipcMain.handle('restoreTrash', wrap((id) => engine.restoreTrash(id)));
 ipcMain.handle('emptyTrash', wrap((id) => engine.emptyTrash(id)));
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
@@ -588,6 +595,7 @@ ipcMain.handle('opcoes', wrap(() => ({
   transferNotifications: config.transferNotifications === true,
   theme: config.theme === 'light' ? 'light' : 'dark',
   language: config.language === 'si' ? 'si' : 'en',
+  glass: ['low', 'balanced', 'high', 'off'].includes(config.glass) ? config.glass : 'balanced',
   letter: config.letter || 'T',
   pastaCache: engine._pastaCache(),
   pastaCachePadrao: !config.pastaCache,
@@ -623,6 +631,7 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('transferNotifications' in o) targetConfig.transferNotifications = !!o.transferNotifications;
   if ('theme' in o) targetConfig.theme = o.theme === 'light' ? 'light' : 'dark';
   if ('language' in o) targetConfig.language = o.language === 'si' ? 'si' : 'en';
+  if ('glass' in o) targetConfig.glass = ['low', 'balanced', 'high', 'off'].includes(o.glass) ? o.glass : 'balanced';
   if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, ...LOGIN_ITEM });
   targetEngine.saveConfig(targetConfig);
   const remontar = targetEngine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });

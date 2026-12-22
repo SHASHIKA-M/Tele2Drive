@@ -16,7 +16,7 @@ const hrefOf = (p, isDir) => {
   return isDir && !enc.endsWith('/') ? enc + '/' : enc;
 };
 
-const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.mp3': 'audio/mpeg', '.pdf': 'application/pdf', '.zip': 'application/zip' };
+const MIME = { '.txt': 'text/plain', '.html': 'text/html', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.mp3': 'audio/mpeg', '.srt': 'text/plain; charset=utf-8', '.ass': 'text/plain; charset=utf-8', '.ssa': 'text/plain; charset=utf-8', '.vtt': 'text/vtt; charset=utf-8', '.sub': 'text/plain; charset=utf-8', '.idx': 'application/octet-stream', '.pdf': 'application/pdf', '.zip': 'application/zip' };
 
 const tagParte = (x) => (x.chat ? `${x.chat.type[0]}${x.chat.id || ''}.${x.msgId}` : x.msgId);
 
@@ -261,8 +261,9 @@ class DriveServer {
     if (req.method === 'HEAD' || size === 0) return res.end();
 
     const t = this._track('baixando', baseOf(node.path), end - start + 1);
+    const controller = new AbortController();
     let aborted = false;
-    res.on('close', () => { aborted = true; });
+    res.on('close', () => { if (!res.writableEnded) { aborted = true; controller.abort(); } });
     try {
       let partStart = 0;
       for (const part of node.parts) {
@@ -270,7 +271,7 @@ class DriveServer {
         if (partEnd >= start && partStart <= end) {
           const s = Math.max(start, partStart) - partStart;
           const e = Math.min(end, partEnd) - partStart;
-          for await (const buf of this.storage.readRange(part, s, e)) {
+          for await (const buf of this.storage.readRange(part, s, e, { signal: controller.signal })) {
             if (aborted) break;
             t.done += buf.length;
             if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
@@ -282,7 +283,7 @@ class DriveServer {
       }
       res.end();
     } catch (e) {
-      this.log('Failed to read', node.path, e.message);
+      if (!aborted && e.code !== 'ABORT_ERR' && e.name !== 'AbortError') this.log('Failed to read', node.path, e.message);
       if (e && e.code === 'ENOENT' && !aborted && this.index.get(node.path)) {
         try {
           const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(node.path) : false;
@@ -291,7 +292,7 @@ class DriveServer {
           if (!manter && removed.length > 1) this._deleteOrphans(removed).catch(() => {});
         } catch {}
       }
-      res.destroy(e);
+      if (!aborted && !res.destroyed && e.code !== 'ABORT_ERR' && e.name !== 'AbortError') res.destroy(e);
     } finally { this._untrack(t); }
   }
 

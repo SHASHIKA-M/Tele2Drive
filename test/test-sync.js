@@ -31,6 +31,8 @@ const tg = {
   assert.strictEqual(categoria('a.EXE'), 'Programs');
   assert.strictEqual(categoria('x', 'video/mp4'), 'Videos');
   assert.strictEqual(categoria('x.rar'), 'Archives');
+  assert.strictEqual(categoria('film.en.srt'), 'Videos', 'subtitle sidecars stay beside video files for media players');
+  assert.strictEqual(categoria('film.vtt'), 'Videos');
   assert.strictEqual(categoria('x.qqq'), 'Other');
   assert.strictEqual(nomeSeguro('a:b?c.'), 'a_b_c');
 

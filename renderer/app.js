@@ -12,7 +12,7 @@ const siText = {
   'No limit': 'සීමාවක් නැත', 'Recycle Bin': 'ප්‍රතිචක්‍රීකරණ බඳුන',
   'Keep deleted files for': 'මකා දැමූ ගොනු තබාගන්න', 'Empty Recycle Bin': 'ප්‍රතිචක්‍රීකරණ බඳුන හිස් කරන්න',
   'Restore': 'ප්‍රතිසාධනය කරන්න', 'Delete': 'මකන්න', 'Open': 'විවෘත කරන්න', 'Cancel': 'අවලංගු කරන්න',
-  'Appearance & notifications': 'පෙනුම සහ දැනුම්දීම්', 'Theme': 'තේමාව', 'Dark': 'අඳුරු', 'Light': 'ආලෝකමත්',
+  'Appearance & notifications': 'පෙනුම සහ දැනුම්දීම්', 'Theme': 'තේමාව', 'Dark': 'අඳුරු', 'Light': 'ආලෝකමත්', 'Glass intensity': 'වීදුරු බලපෑමේ තීව්‍රතාව', 'Balanced': 'සමබර', 'Strong': 'ප්‍රබල', 'Off (performance)': 'අක්‍රිය (කාර්යක්ෂමතාව)', 'Glass intensity controls blur and transparency. Choose Off for reduced GPU use or when transparency effects are difficult to read.': 'වීදුරු බලපෑමේ බොඳවීම සහ පාරදෘශ්‍යතාව මෙයින් පාලනය වේ. GPU භාවිතය අඩු කිරීමට හෝ කියවීමට අපහසු නම් අක්‍රිය කරන්න.',
   'Language': 'භාෂාව', 'English': 'ඉංග්‍රීසි', 'Sinhala': 'සිංහල',
   'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
   'Automatically remove cached previews older than': 'පැරණි පෙරදසුන් හැඹිලි ස්වයංක්‍රීයව ඉවත් කරන්න',
@@ -132,10 +132,16 @@ function renderRecovery(s) {
 }
 
 let libraryTimer = null;
+let librarySearchId = 0;
 async function searchLibrary() {
-  const r = await chamar(null, 'searchFiles', { query: $('driveSearch').value, favoritesOnly: $('favoritesOnly').checked });
-  if (!r) return;
+  const requestId = ++librarySearchId;
   const el = $('driveResults');
+  el.setAttribute('aria-busy', 'true');
+  el.innerHTML = '<p class="vazio">Searching your drive…</p>';
+  const r = await chamar(null, 'searchFiles', { query: $('driveSearch').value, favoritesOnly: $('favoritesOnly').checked });
+  if (requestId !== librarySearchId) return;
+  el.setAttribute('aria-busy', 'false');
+  if (!r) { el.innerHTML = '<p class="vazio">Search failed. Check the connection and try again.</p>'; return; }
   el.innerHTML = '';
   if (!r.length) { el.innerHTML = '<p class="vazio">No files found.</p>'; return; }
   for (const f of r) {
@@ -149,6 +155,55 @@ async function searchLibrary() {
     row.append(name, size, fav, open); el.appendChild(row);
   }
 }
+let archiveExtractor = null;
+function renderArchives(s) {
+  const list = $('archiveList'); if (!list) return;
+  const archives = s.archives || [];
+  const rc = s.rangeCache;
+  const cacheLabel = rc ? ` · RAM range cache ${fmt(rc.bytes)} / ${fmt(rc.limit)} · remote reads ${rc.active} active, ${rc.queued} queued` : '';
+  $('archiveToolStatus').textContent = (archiveExtractor
+    ? `Ready: ${archiveExtractor.kind === 'winrar' ? 'WinRAR' : '7-Zip'} · remote reads use the mounted drive.`
+    : 'No supported 7-Zip or WinRAR command-line extractor was found. Install one and reopen this view.') + cacheLabel;
+  list.replaceChildren();
+  if (!archives.length) list.innerHTML = '<p class="vazio">No supported archives detected in the current index.</p>';
+  for (const archive of archives) {
+    const row = document.createElement('div'); row.className = 'archive-row';
+    const info = document.createElement('div'); info.className = 'archive-info';
+    const title = document.createElement('b'); title.textContent = archive.name;
+    const missingText = archive.complete ? '' : ` · ⚠ Missing volume(s): ${archive.missingVolumes.map((n) => n === 0 ? (archive.scheme === 'zip-z' ? '.zip' : '.rar') : `${archive.scheme === 'rar-part' ? 'part ' : 'volume '}${String(n).padStart(3, '0')}`).join(', ')}`;
+    const details = document.createElement('small'); details.textContent = `${archive.family} · ${archive.count} volume${archive.count === 1 ? '' : 's'} · ${fmt(archive.size)}${missingText} · ${archive.parts.map((p) => p.name).join(', ')}`;
+    info.append(title, details);
+    const actions = document.createElement('div'); actions.className = 'archive-actions';
+    const open = document.createElement('button'); open.className = 'sec'; open.textContent = 'Open';
+    open.disabled = !s.mounted; open.title = 'Open the first archive volume with its Windows file association';
+    open.onclick = async () => { const result = await chamar(open, 'openDriveFile', archive.entryPath); if (typeof result === 'string' && result) toast(result, true); };
+    const extract = document.createElement('button'); extract.className = 'prim'; extract.textContent = 'Extract…';
+    extract.disabled = !archiveExtractor || !s.mounted || !archive.complete;
+    extract.title = !archive.complete ? 'One or more archive volumes are missing' : (!s.mounted ? 'Mount the drive first' : (!archiveExtractor ? 'Install 7-Zip or WinRAR' : 'Choose a local extraction destination'));
+    extract.onclick = async () => {
+      const job = await chamar(extract, 'extractArchive', archive.entryPath);
+      if (job) toast(`Extraction started: ${archive.name}`);
+    };
+    actions.append(open, extract); row.append(info, actions); list.appendChild(row);
+  }
+  const jobs = $('archiveJobs'); jobs.replaceChildren();
+  const active = s.archiveJobs || [];
+  if (!active.length) jobs.innerHTML = '<p class="vazio">No extraction jobs yet.</p>';
+  for (const j of active.slice().reverse()) {
+    const row = document.createElement('div'); row.className = 'archive-row';
+    const info = document.createElement('div'); info.className = 'archive-info';
+    const title = document.createElement('b'); title.textContent = `${j.archive.split(/[\\\\/]/).pop()} · ${j.status}`;
+    const details = document.createElement('small'); details.textContent = `${j.status === 'failed' ? (j.error || 'Extraction failed') : j.destination} · ${j.progress || 0}%`;
+    info.append(title, details); row.append(info);
+    if (j.status === 'running' || j.status === 'validating') {
+      const cancel = document.createElement('button'); cancel.className = 'sec'; cancel.textContent = 'Cancel';
+      cancel.onclick = () => chamar(cancel, 'cancelArchiveJob', j.id);
+      row.appendChild(cancel);
+    }
+    jobs.appendChild(row);
+  }
+}
+
 function renderTrash(items = []) {
   const el = $('recycleList'); if (!el) return;
   const sig = JSON.stringify(items);
@@ -206,6 +261,7 @@ function render(s) {
   estado = s;
   renderAccountSelector(s);
   document.body.classList.toggle('light', s.theme === 'light');
+  document.documentElement.dataset.glass = ['low', 'balanced', 'high', 'off'].includes(s.glass) ? s.glass : (document.documentElement.dataset.glass || 'balanced');
   setLanguage(s.language || 'en');
   renderTrash(s.recycleBin || []);
   renderRecovery(s);
@@ -248,7 +304,7 @@ function render(s) {
     if (s.status === 'aguardando-qr') qrPedido = true;
   } else {
     qrPedido = false;
-    mostrar({ unidade: 'telaUnidade', sync: 'telaSync', opcoes: 'telaOpcoes', registro: 'telaRegistro' }[telaAtual]);
+    mostrar({ unidade: 'telaUnidade', sync: 'telaSync', archives: 'telaArchives', opcoes: 'telaOpcoes', registro: 'telaRegistro' }[telaAtual]);
     renderSync(s.sync);
   }
 
@@ -267,6 +323,7 @@ function render(s) {
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Full' : 'Native') : '—';
   renderOverview('largestFiles', s.largestFiles, 1);
   renderOverview('recentFiles', s.recentFiles, 1);
+  renderArchives(s);
   $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
   const mi = s.miniaturas;
@@ -321,13 +378,18 @@ $('accountSelect').addEventListener('change', async () => {
   editandoChave = false;
   if (telaAtual === 'opcoes') carregarOpcoes();
   if (telaAtual === 'sync') carregarConversas();
+  if (telaAtual === 'archives') renderArchives(s);
   render(s);
 });
 $('btAddAccount').onclick = async () => {
   const s = await chamar($('btAddAccount'), 'addAccount');
   if (!s) return;
   telaAtual = 'unidade';
-  document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('ativo', b.dataset.tela === 'unidade'));
+  document.querySelectorAll('.nav').forEach((b) => {
+    const active = b.dataset.tela === 'unidade';
+    b.classList.toggle('ativo', active);
+    if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   conversas = null;
   qrPedido = false;
   aba = 'qr';
@@ -336,10 +398,17 @@ $('btAddAccount').onclick = async () => {
   toast('New Telegram account added. Scan its QR code to sign in.');
 };
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', async () => {
-  document.querySelectorAll('.nav').forEach((x) => x.classList.toggle('ativo', x === b));
+  document.querySelectorAll('.nav').forEach((x) => {
+    x.classList.toggle('ativo', x === b);
+    if (x === b) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current');
+  });
   telaAtual = b.dataset.tela;
   if (telaAtual === 'opcoes') carregarOpcoes();
   if (telaAtual === 'sync' && !conversas) carregarConversas();
+  if (telaAtual === 'archives') {
+    const data = await chamar(null, 'archiveCenter');
+    if (data) { archiveExtractor = data.extractor; if (estado) render(estado); }
+  }
   if (estado) render(estado);
 }));
 
@@ -419,6 +488,8 @@ async function carregarOpcoes() {
   $('optAutoStart').checked = o.autoStart;
   $('optTheme').value = o.theme || 'dark';
   $('optLanguage').value = o.language || 'en';
+  $('optGlass').value = o.glass || 'balanced';
+  document.documentElement.dataset.glass = $('optGlass').value;
   document.body.classList.toggle('light', o.theme === 'light');
   setLanguage(o.language || 'en');
   $('optNotifications').checked = o.transferNotifications !== false;
@@ -444,6 +515,7 @@ $('btPastaCache').onclick = async () => {
   if (p) { pastaCacheEscolhida = p; $('infoPastaCache').textContent = p + '  (click Save)'; }
 };
 $('btPastaPadrao').onclick = () => { pastaCacheEscolhida = ''; $('infoPastaCache').textContent = 'Default folder (click Save)'; };
+$('optGlass').addEventListener('change', () => { document.documentElement.dataset.glass = $('optGlass').value; });
 $('btSalvarOpc').onclick = async () => {
   const letter = $('optDriveLetter').value;
   const mountedLetter = estado && estado.mounted ? estado.mounted.letter : null;
@@ -451,7 +523,7 @@ $('btSalvarOpc').onclick = async () => {
     if ((estado.activity || []).length) return toast('Finish active transfers before changing the drive letter.', true);
     if (!confirm(`Change the drive from ${mountedLetter}: to ${letter}:? Close files open from this drive first. It will briefly unmount and remount.`)) return;
   }
-  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, theme: $('optTheme').value, language: $('optLanguage').value, transferNotifications: $('optNotifications').checked, recycleBinDays: Number($('optRecycleDays').value), cacheMaxAgeDays: Number($('optCacheAge').value), cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), uploadLimitKBps: Number($('optUploadLimit').value), cachePreviasMB: Number($('optPrevias').value) };
+  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, theme: $('optTheme').value, language: $('optLanguage').value, glass: $('optGlass').value, transferNotifications: $('optNotifications').checked, recycleBinDays: Number($('optRecycleDays').value), cacheMaxAgeDays: Number($('optCacheAge').value), cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), uploadLimitKBps: Number($('optUploadLimit').value), cachePreviasMB: Number($('optPrevias').value) };
   if (letter) o.letter = letter;
   if (pastaCacheEscolhida !== undefined) o.pastaCache = pastaCacheEscolhida;
   const r = await chamar($('btSalvarOpc'), 'salvarOpcoes', o);

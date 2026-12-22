@@ -1,0 +1,89 @@
+/* UI polish: performance presets, accessible focus, and narrow-window navigation. */
+:root[data-glass="low"] .topo,
+:root[data-glass="low"] .cartao,
+:root[data-glass="low"] .disco,
+:root[data-glass="low"] .numero,
+:root[data-glass="low"] .overview-grid > div,
+:root[data-glass="low"] .overview-row,
+:root[data-glass="low"] .file-result,
+:root[data-glass="low"] .archive-row,
+:root[data-glass="low"] input,
+:root[data-glass="low"] select,
+:root[data-glass="low"] button.sec,
+:root[data-glass="low"] .abas,
+:root[data-glass="low"] .convs { -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+:root[data-glass="high"] .topo,
+:root[data-glass="high"] .cartao,
+:root[data-glass="high"] .disco,
+:root[data-glass="high"] .numero,
+:root[data-glass="high"] .overview-grid > div,
+:root[data-glass="high"] .overview-row,
+:root[data-glass="high"] .file-result,
+:root[data-glass="high"] .archive-row,
+:root[data-glass="high"] input,
+:root[data-glass="high"] select,
+:root[data-glass="high"] button.sec,
+:root[data-glass="high"] .abas,
+:root[data-glass="high"] .convs { -webkit-backdrop-filter: blur(22px) saturate(150%); backdrop-filter: blur(22px) saturate(150%); }
+:root[data-glass="off"] .topo,
+:root[data-glass="off"] .cartao,
+:root[data-glass="off"] .disco,
+:root[data-glass="off"] .numero,
+:root[data-glass="off"] .overview-grid > div,
+:root[data-glass="off"] .overview-row,
+:root[data-glass="off"] .file-result,
+:root[data-glass="off"] .archive-row,
+:root[data-glass="off"] input,
+:root[data-glass="off"] select,
+:root[data-glass="off"] button.sec,
+:root[data-glass="off"] .abas,
+:root[data-glass="off"] .convs { -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-glass="off"] .cartao, :root[data-glass="off"] .disco,
+:root[data-glass="off"] .topo, :root[data-glass="off"] .rodape,
+:root[data-glass="off"] .numero, :root[data-glass="off"] .overview-grid > div,
+:root[data-glass="off"] .overview-row, :root[data-glass="off"] .file-result,
+:root[data-glass="off"] .archive-row, :root[data-glass="off"] .abas,
+:root[data-glass="off"] .convs { background-color: var(--painel); }
+:root[data-glass="off"] input, :root[data-glass="off"] select { background-color: var(--fundo); }
+:root[data-glass="off"] body.light .cartao, :root[data-glass="off"] body.light .disco,
+:root[data-glass="off"] body.light .topo, :root[data-glass="off"] body.light .rodape,
+:root[data-glass="off"] body.light .numero, :root[data-glass="off"] body.light .overview-grid > div,
+:root[data-glass="off"] body.light .overview-row, :root[data-glass="off"] body.light .file-result,
+:root[data-glass="off"] body.light .archive-row, :root[data-glass="off"] body.light .abas,
+:root[data-glass="off"] body.light .convs { background-color: #f4f8fc; }
+
+/* Fallback is deliberately opaque when the platform has no backdrop-filter implementation. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .topo, .cartao, .disco, .numero, .overview-grid > div, .overview-row,
+  .file-result, .archive-row, input, select, button.sec, .abas, .convs {
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+    background-color: #101d30;
+  }
+  body.light .topo, body.light .cartao, body.light .disco, body.light .numero,
+  body.light .overview-grid > div, body.light .overview-row, body.light .file-result,
+  body.light .archive-row, body.light input, body.light select, body.light button.sec,
+  body.light .abas, body.light .convs { background-color: #f4f8fc; }
+}
+:focus-visible { outline: 3px solid #83d8ff !important; outline-offset: 2px; }
+body.light :focus-visible { outline-color: #075e99 !important; }
+button:disabled, select:disabled { cursor: not-allowed; opacity: .58; }
+.file-results[aria-busy="true"] { opacity: .72; }
+
+@media (max-width: 860px) {
+  .topo { gap: 10px; padding: 10px 14px; }
+  nav { flex: 1 0 100%; overflow-x: auto; overscroll-behavior-inline: contain; padding: 2px 0 5px; scrollbar-width: thin; }
+  nav .nav { flex: 0 0 auto; padding: 8px 12px; }
+  .account-controls { margin-left: auto; max-width: calc(100% - 90px); }
+  .account-controls select { min-width: 0; max-width: min(42vw, 190px); }
+  .usuario { font-size: 11px; max-width: min(34vw, 180px); }
+}
+@media (max-width: 520px) {
+  .topo { gap: 8px; padding: 8px 10px; }
+  .marca img { width: 30px; height: 30px; }
+  .marca b { font-size: 15px; }
+  .account-controls { order: 2; flex: 1 1 calc(100% - 110px); max-width: none; justify-content: flex-end; }
+  .account-controls select { max-width: min(48vw, 190px); }
+  .account-controls button { padding: 7px 9px; font-size: 12px; }
+  .usuario { order: 3; flex: 1 1 100%; max-width: none; text-align: left; margin-left: 38px; }
+  nav { order: 4; }
+}
