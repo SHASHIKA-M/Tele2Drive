@@ -79,6 +79,7 @@ const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
   for (const a of [...arqs, 'nota.txt']) nodes.set(a, { type: 'file', path: `${raiz}/${a}`, size: 10, mtime: 1 });
   const m = new Miniaturas({ dir: tmp, index: { nodes }, letra: () => pasta[0] });
   m.iniciar(0);
+  m.priorizar([...nodes.values()]);
   for (let i = 0; i < 900 && (m.info().feitos < arqs.length); i++) await sleep(100);
   const inf = m.info();
   m.parar();
