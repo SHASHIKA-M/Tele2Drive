@@ -101,7 +101,7 @@ class Engine {
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
   _resourceProfile() {
-    return ['performance', 'balanced', 'data-saver', 'custom'].includes(this.config.resourceProfile) ? this.config.resourceProfile : 'balanced';
+    return ['performance', 'balanced', 'data-saver', 'low-memory', 'custom'].includes(this.config.resourceProfile) ? this.config.resourceProfile : 'balanced';
   }
 
   _applyResourcePolicy(system = this.performanceMonitor.snapshot()) {
@@ -118,13 +118,15 @@ class Engine {
     } else this._pressureRelaxCount = 0;
     const mode = this._resourcePressure;
     const profile = this._resourceProfile();
-    const background = profile === 'data-saver' ? 0 : (profile === 'performance' || profile === 'custom') ? 2 : 1;
-    const limits = high ? { readActive: 4, readBackground: 0, ramCacheBytes: 8 * 1024 * 1024 }
-      : elevated ? { readActive: 6, readBackground: Math.min(1, background), ramCacheBytes: 16 * 1024 * 1024 }
-        : { readActive: 8, readBackground: background, ramCacheBytes: 32 * 1024 * 1024 };
-    limits.prefetchEnabled = profile !== 'data-saver' && !high;
+    const lowMemory = profile === 'low-memory';
+    const background = profile === 'data-saver' || lowMemory ? 0 : (profile === 'performance' || profile === 'custom') ? 2 : 1;
+    const limits = high ? { readActive: 4, readBackground: 0, ramCacheBytes: 8 * 1024 * 1024, messageCacheEntries: 128 }
+      : elevated ? { readActive: 6, readBackground: Math.min(1, background), ramCacheBytes: 16 * 1024 * 1024, messageCacheEntries: 256 }
+        : { readActive: 8, readBackground: background, ramCacheBytes: 32 * 1024 * 1024, messageCacheEntries: 512 };
+    if (lowMemory) Object.assign(limits, { readActive: 2, readBackground: 0, ramCacheBytes: 4 * 1024 * 1024, messageCacheEntries: 64 });
+    limits.prefetchEnabled = profile !== 'data-saver' && !lowMemory && !high;
     this.tg.setResourceLimits(limits);
-    if (this.server) this.server.maxConcurrentUploads = high || elevated ? 1 : 2;
+    if (this.server) this.server.maxConcurrentUploads = lowMemory || high || elevated ? 1 : 2;
   }
 
   _samplePerformance() {
@@ -152,7 +154,7 @@ class Engine {
   }
 
   setResourceProfile(profile) {
-    this.config.resourceProfile = ['performance', 'balanced', 'data-saver', 'custom'].includes(profile) ? profile : 'balanced';
+    this.config.resourceProfile = ['performance', 'balanced', 'data-saver', 'low-memory', 'custom'].includes(profile) ? profile : 'balanced';
     this._applyResourcePolicy();
     this.saveConfig(this.config);
     this._emit();

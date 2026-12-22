@@ -80,7 +80,8 @@ class TelegramStorage {
     });
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
-    this._msgCache = new Map(); // msgId -> {msg, at}
+    this._msgCache = new Map(); // bounded LRU of recently used Telegram message metadata
+    this._msgCacheMax = 512;
     this._readChunks = new Map(); // key -> {buf, at}; LRU bounded to RAM_READ_CACHE_MAX
     this._readChunkInflight = new Map(); // exact-offset Telegram reads shared across concurrent WebDAV clients
     this._readChunkBytes = 0;
@@ -113,6 +114,7 @@ class TelegramStorage {
     const cacheLookups = stats.cacheHits + stats.cacheMisses;
     return {
       bytes: this._readChunkBytes, limit: this._readCacheMax, chunks: this._readChunks.size,
+      messageEntries: this._msgCache.size, messageLimit: this._msgCacheMax,
       ramEvictions: stats.ramEvictions, ramEvictedBytes: stats.ramEvictedBytes,
       prefetch: { ...this._prefetchStats, enabled: this._prefetchEnabled, queued: this._filaPrev.length, active: this._prefetchControllers.size },
       inFlight: this._readChunkInflight.size, frequentlyAccessedChunks: [...this._readChunks.values()].map((item) => item.hits || 0).sort((a, b) => b - a).slice(0, 5), active: this._readActive, queued: this._readQueue.length,
@@ -268,6 +270,12 @@ class TelegramStorage {
     return { id: ch.id.toString(), hash: ch.accessHash.toString(), title: ch.title, created: true };
   }
 
+  _cacheMessage(key, msg) {
+    this._msgCache.delete(key);
+    this._msgCache.set(key, { msg, at: Date.now() });
+    while (this._msgCache.size > this._msgCacheMax) this._msgCache.delete(this._msgCache.keys().next().value);
+  }
+
   // ---------- Envio ----------
   /** Envia um arquivo local como documento. Retorna {msgId, size}. */
   async uploadFile(localPath, displayName, caption, onProgress, ref) {
@@ -280,7 +288,7 @@ class TelegramStorage {
       workers: 8,
       progressCallback: onProgress ? (p) => onProgress(Number(p)) : undefined,
     });
-    this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
+    this._cacheMessage((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msg.id, msg);
     return { msgId: msg.id, size };
   }
 
@@ -377,7 +385,7 @@ class TelegramStorage {
           file: arq, caption: (caption || '').slice(0, 1000), forceDocument: true,
           attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
         });
-        tg._msgCache.set((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, { msg, at: Date.now() });
+        tg._cacheMessage((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, msg);
         return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
       },
       cancelar() { cancelado = true; },
@@ -481,12 +489,16 @@ class TelegramStorage {
     const msgId = typeof part === 'object' ? part.msgId : part;
     const ck = (ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msgId;
     const c = this._msgCache.get(ck);
-    if (!fresh && c && Date.now() - c.at < 30 * 60 * 1000) return c.msg;
+    if (!fresh && c && Date.now() - c.at < 30 * 60 * 1000) {
+      this._cacheMessage(ck, c.msg); // refresh LRU position and expiry
+      return c.msg;
+    }
+    if (c) this._msgCache.delete(ck);
     const [msg] = await this.client.getMessages(this._peerDe(ref), { ids: [msgId] });
     if (!msg || !msg.media || !(msg.media.document || msg.media.photo)) {
       throw Object.assign(new Error(`Message ${msgId} not found (was it deleted on Telegram?)`), { code: 'ENOENT' });
     }
-    this._msgCache.set(ck, { msg, at: Date.now() });
+    this._cacheMessage(ck, msg);
     return msg;
   }
 
@@ -601,11 +613,13 @@ class TelegramStorage {
     return item.buf;
   }
 
-  setResourceLimits({ readActive, readBackground, ramCacheBytes, prefetchEnabled } = {}) {
+  setResourceLimits({ readActive, readBackground, ramCacheBytes, messageCacheEntries, prefetchEnabled } = {}) {
     if (Number.isFinite(readActive)) this._maxReadActive = Math.max(2, Math.min(8, Math.floor(readActive)));
     if (Number.isFinite(readBackground)) this._maxReadBackground = Math.max(0, Math.min(2, Math.floor(readBackground)));
     if (Number.isFinite(ramCacheBytes)) this._readCacheMax = Math.max(4 * 1024 * 1024, Math.min(RAM_READ_CACHE_MAX, Math.floor(ramCacheBytes)));
+    if (Number.isFinite(messageCacheEntries)) this._msgCacheMax = Math.max(32, Math.min(2048, Math.floor(messageCacheEntries)));
     if (prefetchEnabled !== undefined) this.setPrefetchEnabled(!!prefetchEnabled);
+    while (this._msgCache.size > this._msgCacheMax) this._msgCache.delete(this._msgCache.keys().next().value);
     while (this._readChunkBytes > this._readCacheMax && this._readChunks.size) {
       const oldestKey = this._readChunks.keys().next().value;
       const oldest = this._readChunks.get(oldestKey);
@@ -814,7 +828,7 @@ class TelegramStorage {
         const lote = ids.slice(i, i + 100);
         const msgs = await this.client.getMessages(this._peerDe(ref), { ids: lote });
         msgs.forEach((m) => {
-          if (m && m.media && (m.media.document || m.media.photo)) this._msgCache.set((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + m.id, { msg: m, at: Date.now() });
+          if (m && m.media && (m.media.document || m.media.photo)) this._cacheMessage((ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + m.id, m);
         });
       }
     }

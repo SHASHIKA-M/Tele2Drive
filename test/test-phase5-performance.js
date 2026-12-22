@@ -38,12 +38,25 @@ const { Engine } = require('../src/engine');
   tg.setResourceLimits({ readActive: 6, readBackground: 0, ramCacheBytes: 8 * 1024 * 1024, prefetchEnabled: false });
   assert.strictEqual(tg._maxReadBackground, 0, 'resource policy can suspend optional background reads');
   assert.strictEqual(tg._prefetchEnabled, false);
+  const meta = new TelegramStorage({ apiId: 1, apiHash: 'c'.repeat(32), session: '' });
+  meta.setResourceLimits({ messageCacheEntries: 32 });
+  for (let i = 0; i < 40; i++) meta._cacheMessage(`message-${i}`, { id: i });
+  assert.strictEqual(meta._msgCache.size, 32, 'message metadata LRU stays within its entry budget');
+  assert.strictEqual(meta._msgCache.has('message-0'), false, 'oldest metadata is evicted first');
+  assert.strictEqual(meta.readCacheInfo().messageLimit, 32);
   let applied;
   const policyEngine = { tg: { setResourceLimits: (limits) => { applied = limits; } }, server: { maxConcurrentUploads: 2 }, _resourceProfile: () => 'balanced', _resourcePressure: 'normal', _pressureRelaxCount: 0 };
   Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 95, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
   assert.strictEqual(applied.readActive, 4, 'high CPU pressure reduces new work, not active operations');
   assert.strictEqual(applied.readBackground, 0);
   assert.strictEqual(policyEngine.server.maxConcurrentUploads, 1);
+  let lowLimits;
+  const lowMemoryEngine = { tg: { setResourceLimits: (limits) => { lowLimits = limits; } }, server: { maxConcurrentUploads: 2 }, _resourceProfile: () => 'low-memory', _resourcePressure: 'normal', _pressureRelaxCount: 0 };
+  Engine.prototype._applyResourcePolicy.call(lowMemoryEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
+  assert.deepStrictEqual({ readActive: lowLimits.readActive, readBackground: lowLimits.readBackground, ramCacheBytes: lowLimits.ramCacheBytes, messageCacheEntries: lowLimits.messageCacheEntries, prefetchEnabled: lowLimits.prefetchEnabled }, {
+    readActive: 2, readBackground: 0, ramCacheBytes: 4 * 1024 * 1024, messageCacheEntries: 64, prefetchEnabled: false,
+  }, 'low-memory profile applies bounded per-account RAM caches and disables optional background reads');
+  assert.strictEqual(lowMemoryEngine.server.maxConcurrentUploads, 1);
   for (let i = 0; i < 2; i++) Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
   assert.strictEqual(policyEngine._resourcePressure, 'high', 'resource relief waits for sustained low-pressure samples to avoid oscillation');
   Engine.prototype._applyResourcePolicy.call(policyEngine, { appCpuPercent: 10, rssBytes: 0, systemMemoryFreeBytes: 4 * 1024 * 1024 * 1024 });
