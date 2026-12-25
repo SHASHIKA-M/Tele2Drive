@@ -74,6 +74,16 @@ jobs:
           fi
           exit "$status"
 
+      - name: Run Android lint
+        working-directory: android
+        run: |
+          set +e
+          gradle --no-daemon --console=plain --dependency-verification=lenient :app:lintDebug > lint.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            tail -n 100 lint.log | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
