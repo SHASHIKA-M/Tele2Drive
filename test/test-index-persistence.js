@@ -52,6 +52,47 @@ function bareEngine(dataDir) {
     assert.throws(() => failTempWrite('indice-base.json', () => baseEngine._gravarBase({ rev: 2, nodes: [], meta: {} })), /simulated atomic write failure/);
     assert.strictEqual(fs.readFileSync(baseFile, 'utf8'), baseBefore, 'failed merge-base save preserves the previous base');
 
+    const corruptDir = path.join(tmp, 'corrupt-base');
+    fs.mkdirSync(corruptDir, { recursive: true });
+    const corruptBaseFile = path.join(corruptDir, 'indice-base.json');
+    fs.writeFileSync(corruptBaseFile, '{broken');
+    const corruptBase = bareEngine(corruptDir);
+    assert.throws(() => corruptBase._lerBase(), /corrupt/, 'corrupt merge base fails closed');
+    assert.strictEqual(fs.readFileSync(corruptBaseFile, 'utf8'), '{broken', 'corrupt merge base is preserved');
+    let corruptReads = 0;
+    let corruptWrites = 0;
+    corruptBase.index = { rev: 9, toJSON: () => ({ nodes: [], meta: {} }), saveNow: () => {} };
+    corruptBase.tg = {
+      peer: true,
+      findLatestIndex: async () => { corruptReads++; return null; },
+      backupIndex: async () => { corruptWrites++; return 42; },
+      deleteMessages: async () => {},
+    };
+    corruptBase._gravarBase = () => {};
+    corruptBase.saveConfig = () => {};
+    await assert.rejects(corruptBase.backupNow(), /corrupt/);
+    await assert.rejects(corruptBase.buscarMudancas(), /corrupt/);
+    assert.strictEqual(corruptReads, 0, 'corrupt base blocks remote change reads');
+    assert.strictEqual(corruptWrites, 0, 'corrupt base blocks remote index writes');
+
+    const offlineDir = path.join(tmp, 'offline');
+    fs.mkdirSync(offlineDir, { recursive: true });
+    const offlineIndex = new IndexStore(path.join(offlineDir, 'indice.json'));
+    offlineIndex.putFile('/offline.txt', { size: 1, parts: [{ msgId: 1, size: 1 }] });
+    offlineIndex.saveNow();
+    fs.writeFileSync(path.join(offlineDir, 'indice-base.json'), '{broken');
+    const offline = bareEngine(offlineDir);
+    offline.index = offlineIndex;
+    let offlineRemoteReads = 0;
+    offline.tg = { findLatestIndex: async () => { offlineRemoteReads++; return null; } };
+    const offlineLogs = [];
+    offline.log = (...args) => { offlineLogs.push(args.join(' ')); };
+    await offline._loadIndex(false);
+    assert.ok(offline.index.get('/offline.txt'), 'local index remains available offline with a corrupt base');
+    assert.strictEqual(offlineRemoteReads, 0, 'startup does not attempt automatic remote recovery with a corrupt base');
+    assert.ok(offlineLogs.some((line) => line.includes('merge base needs review')), 'corrupt base produces a visible recovery warning');
+    clearTimeout(offlineIndex._saveTimer);
+
     const events = [];
     const json = { app: 'xerife-teledisco', version: 1, rev: 9, nodes: [], meta: {} };
     const ordered = bareEngine(tmp);

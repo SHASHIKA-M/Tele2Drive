@@ -540,25 +540,50 @@ class Engine {
   async _loadIndex(fresh) {
     const hasLocal = this.index.load();
     if (fresh) { if (!hasLocal) this.index.saveNow(); return; }
-    try {
-      const remoto = await this.tg.findLatestIndex(hasLocal ? this.config.lastBackupMsgId : null);
-      if (remoto && !remoto.igual) {
-        if (!hasLocal) {
-          this.index.fromJSON(remoto.data);
-          this.index.saveNow();
-          this._gravarBase(remoto.data);
-          this._setLastBackupMsgId(remoto.msgId);
-          this.log(`Index restored from Telegram (${this.index.stats().files} files).`);
-        } else this._aplicarRemoto(remoto);
-      }
-    } catch (e) { this.log('Could not read the index from the channel:', e.message); }
+    let baseReady = true;
+    try { this._lerBase(); }
+    catch (e) {
+      baseReady = false;
+      this.log('Index merge base needs review; automatic remote updates are paused:', e.message);
+    }
+    if (baseReady) {
+      try {
+        const remoto = await this.tg.findLatestIndex(hasLocal ? this.config.lastBackupMsgId : null);
+        if (remoto && !remoto.igual) {
+          if (!hasLocal) {
+            this.index.fromJSON(remoto.data);
+            this.index.saveNow();
+            this._gravarBase(remoto.data);
+            this._setLastBackupMsgId(remoto.msgId);
+            this.log(`Index restored from Telegram (${this.index.stats().files} files).`);
+          } else this._aplicarRemoto(remoto);
+        }
+      } catch (e) { this.log('Could not read the index from the channel:', e.message); }
+    }
     migrarCategorias(this.index, this.log);
     this.log(`Index: ${this.index.stats().files} files, ${this.index.stats().dirs} folders.`);
   }
 
   // ---------- Vários computadores: o índice no canal é mesclado com o local ----------
   _arqBase() { return path.join(this.dataDir, 'indice-base.json'); }
-  _lerBase() { try { return JSON.parse(fs.readFileSync(this._arqBase(), 'utf8')); } catch { return null; } }
+  _lerBase() {
+    let text;
+    try { text = fs.readFileSync(this._arqBase(), 'utf8'); }
+    catch (e) {
+      if (e.code === 'ENOENT') return null;
+      throw new Error('Index merge base could not be read; automatic index updates are paused.');
+    }
+    try {
+      const base = JSON.parse(text);
+      if (!base || typeof base !== 'object' || Array.isArray(base) || !Array.isArray(base.nodes)
+        || base.nodes.some((node) => !node || typeof node !== 'object' || typeof node.path !== 'string')) {
+        throw new Error('Invalid merge base structure.');
+      }
+      return base;
+    } catch (e) {
+      throw new Error('Index merge base is corrupt; automatic index updates are paused.');
+    }
+  }
   _gravarBase(json) { writeJsonAtomic(this._arqBase(), json); }
   _setLastBackupMsgId(id) {
     const previous = this.config.lastBackupMsgId;
@@ -598,6 +623,7 @@ class Engine {
   buscarMudancas() {
     return this._serial(async () => {
       if (!this.tg || !this.tg.peer) return false;
+      this._lerBase();
       const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
       this._ultimaBusca = Date.now();
       if (!remoto || remoto.igual) { this._emit(); return false; }
@@ -1152,6 +1178,9 @@ class Engine {
     if (!this.tg || !this.tg.peer || this._backingUp) return Promise.resolve();
     this._backingUp = true;
     return this._serial(async () => {
+      // A missing base is valid for a new profile; an unreadable existing base must not be
+      // replaced by an automatic merge or backup.
+      this._lerBase();
       // antes de salvar, junta o que outro computador tenha mudado (para não apagar o trabalho dele)
       let remoto = null;
       try { remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId); }
