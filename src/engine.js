@@ -10,7 +10,7 @@ const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
-const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
+const { importarConversas, importarCanalPrincipal, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
 const { catalog: archiveCatalog, ExtractionJobs, findExtractor } = require('./archives');
@@ -729,6 +729,7 @@ class Engine {
       await this.pastas.processarPendentes();
       await this.pastas.detectar();
       await this.pastas.importar();
+      await importarCanalPrincipal(this.tg, this.index, this.log);
       const deviaReconciliar = completo || !this._ultimaReconciliacao || (Date.now() - this._ultimaReconciliacao >= 5 * 60 * 1000);
       if (deviaReconciliar) {
         this._ultimaReconciliacao = Date.now();

@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { IndexStore } = require('../src/index-store');
-const { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, categoria, nomeSeguro } = require('../src/sync');
+const { importarConversas, importarCanalPrincipal, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, categoria, nomeSeguro } = require('../src/sync');
 const { DriveServer } = require('../src/webdav');
 const { Api } = require('telegram');
 const { infoMidia, TelegramStorage, INDEX_FILE_NAME } = require('../src/telegram');
@@ -64,6 +64,29 @@ const tg = {
   assert.ok(index.get(raiz + '/Archives/novo.zip'));
   console.log('OK: sincronização incremental sem duplicar');
 
+  // Arquivos adicionados manualmente ao canal principal chegam à raiz da unidade; backups não entram.
+  const principal = new IndexStore(path.join(tmp, 'principal.json'));
+  const mainMsgs = [
+    { msg: { id: 40, date: 1700002000 }, info: { name: 'from-phone.pdf', size: 75, mime: 'application/pdf', thumb: 'p' } },
+    { msg: { id: 41, date: 1700002100 }, info: { name: INDEX_FILE_NAME, size: 500 } },
+    { msg: { id: 42, date: 1700002200 }, info: { name: 'from-phone.pdf', size: 80 } },
+  ];
+  const mainTg = {
+    async *varrerCanal(_ref, minId, options = {}) { for (const row of mainMsgs) if (row.msg.id > minId && (!options.maxId || row.msg.id < options.maxId)) yield row; },
+    async ultimoId() { return 45; },
+  };
+  assert.strictEqual(await importarCanalPrincipal(mainTg, principal), 2);
+  assert.strictEqual(principal.get('/from-phone.pdf').parts[0].msgId, 40);
+  assert.strictEqual(principal.get('/from-phone.pdf').parts[0].thumb, 'p');
+  assert.ok(principal.get('/from-phone (2).pdf'), 'name collisions keep both files');
+  assert.strictEqual(principal.meta.mainChannelLastId, 45, 'cursor advances past text and index messages');
+  assert.strictEqual(await importarCanalPrincipal(mainTg, principal), 0, 'already indexed messages are not duplicated');
+  mainMsgs.push({ msg: { id: 46, date: 1700002300 }, info: { name: 'next.txt', size: 4 } });
+  mainTg.ultimoId = async () => 46;
+  assert.strictEqual(await importarCanalPrincipal(mainTg, principal), 1, 'later channel uploads are picked up incrementally');
+  assert.ok(principal.get('/next.txt'));
+  console.log('OK: imports files added directly to the main storage channel');
+
   // apagar arquivo importado NÃO apaga mensagem da conversa original; do canal sim
   const apagadas = [];
   const srv = new DriveServer({ index, storage: { deleteMessages: async (ids) => apagadas.push(...ids) }, tmpDir: tmp, token: 'x', log: () => {} });
@@ -78,12 +101,13 @@ const tg = {
   const f = (p, id, mtime = 1) => ({ path: p, type: 'file', size: 1, parts: [{ msgId: id, size: 1 }], mtime });
   const base = mk([f('/a.txt', 1), f('/b.txt', 2), f('/c.txt', 3), { path: '/P', type: 'dir' }]);
   const local = mk([f('/a.txt', 1), f('/c.txt', 33, 5), { path: '/P', type: 'dir' }, f('/P/local.txt', 4)]); // apagou b, mudou c
-  const remoto = mk([f('/a.txt', 1), f('/b.txt', 2), f('/c.txt', 3), f('/remoto.txt', 5)], { sync: { chats: { self: { on: true, lastId: 50, at: 2 } } } }); // apagou P, criou remoto
+  const remoto = mk([f('/a.txt', 1), f('/b.txt', 2), f('/c.txt', 3), f('/remoto.txt', 5)], { sync: { chats: { self: { on: true, lastId: 50, at: 2 } } }, mainChannelLastId: 60 }); // apagou P, criou remoto
   const { json, igualAoRemoto } = mesclarIndices(base, local, remoto);
   const paths = json.nodes.map((n) => n.path).sort();
   assert.deepStrictEqual(paths, ['/P/local.txt', '/a.txt', '/c.txt', '/remoto.txt']);
   assert.strictEqual(json.nodes.find((n) => n.path === '/c.txt').parts[0].msgId, 33, 'mudança local mantida');
   assert.strictEqual(json.meta.sync.chats.self.lastId, 50);
+  assert.strictEqual(json.meta.mainChannelLastId, 60, 'main channel scan cursor survives index merge');
   assert.strictEqual(igualAoRemoto, false);
   const idx2 = new IndexStore(path.join(tmp, 'j.json'));
   idx2.fromJSON(json);
