@@ -50,7 +50,7 @@ jobs:
           gradle --no-daemon --console=plain --dependency-verification=lenient :app:assembleDebug 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            grep -B 4 -A 5 -E 'error:|symbol:|location:' build.log | while IFS= read -r line; do echo "::error::$line"; done
+            tail -n 60 build.log | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit "$status"
 
