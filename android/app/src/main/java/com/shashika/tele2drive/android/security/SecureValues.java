@@ -62,7 +62,7 @@ public final class SecureValues {
         }
     }
 
-    public static byte[] getOrCreateDatabaseKey(Context context) {
+    public static synchronized byte[] getOrCreateDatabaseKey(Context context) {
         String stored = get(context, "tdlib.database-key");
         if (stored != null) return Base64.decode(stored, Base64.NO_WRAP);
         byte[] bytes = new byte[32];

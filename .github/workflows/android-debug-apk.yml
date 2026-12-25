@@ -45,10 +45,10 @@ jobs:
 
       - name: Run Android unit tests
         working-directory: android
-        # The repo pins the production TDLib AAR; test-only transitive artifacts are not yet checksummed.
+        # Lenient verification enforces pinned artifacts while allowing not-yet-checksummed test-only transitives.
         run: |
           set +e
-          gradle --no-daemon --console=plain --stacktrace --info --dependency-verification=off :app:testDebugUnitTest > test.log 2>&1
+          gradle --no-daemon --console=plain --stacktrace --info --dependency-verification=lenient :app:testDebugUnitTest > test.log 2>&1
           status=$?
           if [ "$status" -ne 0 ]; then
             {

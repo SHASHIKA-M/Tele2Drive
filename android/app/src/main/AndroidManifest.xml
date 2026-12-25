@@ -5,6 +5,7 @@
         android:allowBackup="false"
         android:label="Tele2Drive"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
         android:theme="@style/AppTheme">
         <provider
             android:name=".drive.Tele2DriveDocumentsProvider"

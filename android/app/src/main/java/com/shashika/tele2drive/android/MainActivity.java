@@ -860,7 +860,7 @@ public final class MainActivity extends Activity {
         form.addView(text("Use the API credentials from my.telegram.org. They are encrypted locally with Android Keystore.", 13, MUTED, false));
         addGap(form, 18);
         EditText apiId = input("API ID · numbers only", InputType.TYPE_CLASS_NUMBER);
-        EditText apiHash = input("API hash · 32 characters", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        EditText apiHash = input("API hash · 32 characters", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         String savedId = SecureValues.get(this, "telegram.api-id");
         String savedHash = SecureValues.get(this, "telegram.api-hash");
         if (savedId != null) apiId.setText(savedId);

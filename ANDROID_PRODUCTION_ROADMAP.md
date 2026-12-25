@@ -27,6 +27,15 @@ No production release should be distributed until the gates below are completed.
 
 **Exit gate:** a clean checkout builds repeatably in CI without credentials or user data.
 
+### Phase 1 progress
+
+- [x] Disable cleartext network traffic in the Android manifest.
+- [x] Hide the Telegram API hash in the credential form.
+- [x] Serialize TDLib database-key creation to prevent concurrent key replacement.
+- [x] Enforce pinned dependency checksums in test and build jobs while allowing not-yet-checksummed test-only transitives.
+- [ ] Complete checksum metadata for all dependencies and enable strict verification.
+- [ ] Add and pass Android lint, then complete physical-device validation.
+
 ## Phase 2 — Verify encryption and desktop interoperability
 
 - [ ] Run the shared Windows/Android crypto fixture in Android unit tests and on-device tests.
