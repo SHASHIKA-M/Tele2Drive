@@ -134,7 +134,7 @@ public final class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams langParams = new LinearLayout.LayoutParams(-2, -2);
         langParams.leftMargin = dp(5);
-        brand.addView(language, langParams);
+        brand.addView(languageChip, langParams);
         page.addView(brand);
         addGap(page, 24);
 
