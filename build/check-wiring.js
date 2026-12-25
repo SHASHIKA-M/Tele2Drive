@@ -61,6 +61,21 @@ const checks = {
   'measured performance charts wired': ['performanceSummary', 'performanceCpuChart', 'performanceMemoryChart', 'performanceNetworkChart', 'performanceActivitySummary']
     .every((id) => htmlIds.has(id) && js.includes(`$('${id}')`))
     && fs.existsSync(path.join(root, 'src', 'performance-monitor.js')),
+  'connection route (proxy) wired': ['proxyInfo', 'proxySalvar', 'proxyTestar', 'proxyLink']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && stub.includes(`'${k}'`))
+    && ['proxyInfo:', 'salvarProxy:', 'testarProxy:', 'linkProxy:'].every((k) => preload.includes(k))
+    && fs.existsSync(path.join(root, 'src', 'proxy.js'))
+    && engine.includes('proxy: proxyModule.fromConfig(this.config)')
+    && htmlIds.has('dlgProxy') && js.includes("$('btProxySalvar')") && js.includes("$('btProxyLogin')"),
+  'proxy secrets never reach the renderer': /SECRET_KEYS = \[[^\]]*'proxySecret'[^\]]*'proxyPassword'/.test(main)
+    && !/publicSettings[\s\S]{0,400}?secret:/.test(fs.readFileSync(path.join(root, 'src', 'proxy.js'), 'utf8').split('function publicSettings')[1].slice(0, 400)),
+  'app lock wired': ['lockStatus', 'lockSet', 'lockOptions', 'lockDisable', 'lockNow', 'lockUnlock']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && stub.includes(`'${k}'`))
+    && fs.existsSync(path.join(root, 'src', 'app-lock.js'))
+    && preload.includes("call('lockUnlock')") && htmlIds.has('telaBloqueio')
+    && main.includes('ALLOWED_WHILE_LOCKED') && main.includes('powerMonitor.getSystemIdleTime()'),
+  'fuzzy search wired': fs.existsSync(path.join(root, 'src', 'busca.js')) && engine.includes('busca.rankear(')
+    && ['searchKind', 'searchSize', 'searchDate'].every((id) => htmlIds.has(id) && js.includes(`$('${id}')`)),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

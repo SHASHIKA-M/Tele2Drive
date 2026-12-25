@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -9,6 +9,8 @@ const { spawn } = require('child_process');
 const { winfspInstalled, freeLetters } = require('./src/mount');
 const { isUnconnectedAccountProfile } = require('./src/account-profile');
 const atualizacao = require('./src/atualizacao');
+const appLock = require('./src/app-lock');
+const proxyModule = require('./src/proxy');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
 // to the personal build without sharing settings, login or index. This must run BEFORE the
@@ -33,7 +35,7 @@ const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'w
 //  - se o DPAPI não estiver disponível, cifra com uma chave local (AES-256-GCM) em vez de texto puro;
 //  - se a decifragem falhar uma vez, o valor original é mantido no arquivo (o login não se perde);
 //  - cópia de segurança (config.json.bak) usada se o config.json corromper (ex.: queda de energia).
-const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra'];
+const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra', 'proxySecret', 'proxyPassword'];
 const naoLidos = new Map(); // segredos não lidos, preservados por arquivo de conta
 // Registro em arquivo (dados\registro.log) — ajuda a entender problemas sem precisar de console.
 const arqRegistro = path.join(dataDir, 'registro.log');
@@ -112,6 +114,96 @@ function loadConfig() {
 }
 function saveConfig(cfg) { return saveConfigFile(configFile, cfg); }
 
+// ---------- App lock (optional PIN in front of the window) ----------
+// The PIN hash lives in the primary profile config, so every Telegram account shares one lock.
+const lockState = { locked: false, since: 0, mountedLetter: null };
+const lockAttempts = new appLock.AttemptLimiter();
+let lockWatcher = null;
+
+function lockProfile() { return accountProfiles.get('default') || null; }
+function lockConfig() { const p = lockProfile(); return p ? p.config : config; }
+function saveLockConfig() { const p = lockProfile(); if (p) p.engine.saveConfig(p.config); }
+function activeLock() { return appLock.readLock(lockConfig()); }
+function lockPublic() {
+  const l = activeLock();
+  return {
+    enabled: l.enabled,
+    locked: lockState.locked,
+    autoLockMinutes: l.autoLockMinutes,
+    unmountWhenLocked: l.unmountWhenLocked,
+    retryAfterMs: lockAttempts.retryAfterMs(),
+    remainingAttempts: lockAttempts.remainingAttempts,
+  };
+}
+function lockedSnapshot() {
+  const l = lockConfig();
+  return {
+    locked: true,
+    status: 'locked',
+    theme: l.theme === 'light' ? 'light' : 'dark',
+    language: l.language === 'si' ? 'si' : 'en',
+    glass: ['low', 'balanced', 'high', 'off'].includes(l.glass) ? l.glass : 'balanced',
+    versao: app.getVersion(),
+    accounts: [],
+    lock: lockPublic(),
+  };
+}
+function temTransferenciaAtiva() {
+  return [...accountProfiles.values()].some((p) => p.engine && p.engine.server
+    && [...p.engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo'));
+}
+async function lockApp(reason = 'manual') {
+  const l = activeLock();
+  if (!l.enabled || lockState.locked) return lockPublic();
+  if (reason === 'idle' && temTransferenciaAtiva()) return lockPublic(); // never cut an upload short
+  lockState.locked = true;
+  lockState.since = Date.now();
+  lockState.mountedLetter = engine && engine.mounter.letter ? engine.mounter.letter : null;
+  lockAttempts.registerSuccess();
+  registrar(`App lock: locked (${reason})`);
+  if (l.unmountWhenLocked && engine && engine.mounter.letter) {
+    await engine.unmount().catch((e) => engine.log('Unmount while locking failed:', e.message));
+  }
+  send('estado', lockedSnapshot());
+  updateTray();
+  return lockPublic();
+}
+async function unlockApp(pin) {
+  const l = activeLock();
+  if (!l.enabled || !lockState.locked) { lockState.locked = false; return { unlocked: true, lock: lockPublic() }; }
+  const esperar = lockAttempts.retryAfterMs();
+  if (esperar > 0) throw new Error(`Too many wrong PINs. Try again in ${Math.ceil(esperar / 1000)}s.`);
+  if (!appLock.verifyPin(l.record, pin)) {
+    lockAttempts.registerFailure();
+    const bloqueio = lockAttempts.retryAfterMs();
+    registrar('App lock: wrong PIN');
+    throw new Error(bloqueio > 0
+      ? `Wrong PIN. Wait ${Math.ceil(bloqueio / 1000)}s before trying again.`
+      : `Wrong PIN. ${lockAttempts.remainingAttempts} attempt(s) left.`);
+  }
+  lockAttempts.registerSuccess();
+  const letra = lockState.mountedLetter;
+  lockState.locked = false; lockState.mountedLetter = null; lockState.since = 0;
+  registrar('App lock: unlocked');
+  sendActiveState();
+  updateTray();
+  if (letra) doMount(letra).catch((e) => engine && engine.log('Remount after unlock failed:', e.message));
+  return { unlocked: true, lock: lockPublic(), remounted: !!letra };
+}
+function startLockWatcher() {
+  if (lockWatcher) return;
+  lockWatcher = setInterval(async () => {
+    const l = activeLock();
+    if (!l.enabled || lockState.locked) return;
+    try {
+      if (appLock.shouldAutoLock({ enabled: l.enabled, autoLockMinutes: l.autoLockMinutes, idleSeconds: powerMonitor.getSystemIdleTime() })) {
+        await lockApp('idle');
+      }
+    } catch (e) { registrar(`App lock watcher failed: ${e.message}`); }
+  }, 15000);
+  if (lockWatcher.unref) lockWatcher.unref();
+}
+
 let win = null;
 let tray = null;
 let engine = null;
@@ -162,6 +254,16 @@ function createWindow() {
 
 function updateTray() {
   if (!tray) return;
+  if (lockState.locked) {
+    tray.setToolTip('Tele2Drive — locked');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Tele2Drive is locked', enabled: false },
+      { label: 'Enter PIN', click: () => { if (win) { win.show(); win.focus(); } } },
+      { type: 'separator' },
+      { label: 'Quit', click: () => quitApp() },
+    ]));
+    return;
+  }
   const allProfiles = [...accountProfiles.values()];
   const mounted = allProfiles.filter((p) => p.engine.mounter.letter);
   tray.setToolTip(mounted.length ? `Tele2Drive — ${mounted.map((p) => `${p.engine.mounter.letter}: ${accountLabel(p, allProfiles.indexOf(p))}`).join(' · ')}` : 'Tele2Drive');
@@ -203,6 +305,7 @@ function instalarWinfsp(targetEngine = engine) {
 
 async function doMount(letter, targetEngine = engine, targetConfig = targetEngine ? targetEngine.config : config) {
   if (!targetEngine) throw new Error('No Telegram account is selected.');
+  if (lockState.locked) { targetEngine.log('Not mounting the drive while the app is locked.'); return null; }
   if (targetEngine.mounter.letter) return targetEngine.state();
   // Install WinFsp once before the first mount; each account keeps its own preference.
   if (!winfspInstalled() && !targetConfig.winfspPerguntado) {
@@ -295,11 +398,12 @@ function accountSummaries() {
 function accountState(id = activeAccountId) {
   const p = accountProfiles.get(id);
   if (!p) throw new Error('Telegram account not found.');
-  return { ...p.engine.state(), accountId: id, accounts: accountSummaries(), variante: VARIANTE || 'personal', versao: app.getVersion() };
+  return { ...p.engine.state(), accountId: id, accounts: accountSummaries(), variante: VARIANTE || 'personal', versao: app.getVersion(), lock: lockPublic() };
 }
 function sendActiveState() {
   if (!accountProfiles.has(activeAccountId)) return;
-  send('estado', accountState());
+  // Engine state pushes would otherwise carry file names while the app is locked.
+  send('estado', lockState.locked ? lockedSnapshot() : accountState());
   updateTray();
 }
 async function activateAccount(id) {
@@ -422,6 +526,10 @@ app.whenReady().then(async () => {
   engine = primary.engine;
   config = primary.config;
   createWindow();
+  if (activeLock().enabled) await lockApp('startup');
+  startLockWatcher();
+  powerMonitor.on('lock-screen', () => { lockApp('system').catch(() => {}); });
+  powerMonitor.on('suspend', () => { lockApp('system').catch(() => {}); });
   tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.on('click', () => { win.show(); win.focus(); });
   updateTray();
@@ -456,7 +564,18 @@ function traduz(e) {
   return m;
 }
 
-ipcMain.handle('estado', wrap(async () => accountState()));
+// While the app is locked only the lock itself and a redacted state snapshot are reachable: every
+// other renderer call is refused here, not merely hidden in the interface.
+const ALLOWED_WHILE_LOCKED = new Set(['estado', 'lockStatus', 'lockUnlock', 'lockNow']);
+const invokeHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, listener) => invokeHandle(channel, async (e, ...args) => {
+  if (lockState.locked && !ALLOWED_WHILE_LOCKED.has(channel)) {
+    return { ok: false, error: 'Tele2Drive is locked. Enter your PIN to continue.' };
+  }
+  return listener(e, ...args);
+});
+
+ipcMain.handle('estado', wrap(async () => (lockState.locked ? lockedSnapshot() : accountState())));
 ipcMain.handle('accounts', wrap(() => accountSummaries()));
 ipcMain.handle('selectAccount', wrap((id) => activateAccount(String(id))));
 ipcMain.handle('addAccount', wrap(() => addTelegramAccount()));
@@ -711,3 +830,45 @@ ipcMain.handle('abrirAtualizacao', wrap(async () => {
   await shell.openExternal(url);
   return { downloaded: !!asset, name: asset && asset.name };
 }));
+
+// ---------- Connection route (proxy / MTProto) ----------
+ipcMain.handle('proxyInfo', wrap(() => engine.conexaoInfo()));
+ipcMain.handle('proxySalvar', wrap((settings) => engine.aplicarConexao(settings)));
+ipcMain.handle('proxyTestar', wrap((settings) => engine.testarConexao(settings)));
+ipcMain.handle('proxyLink', wrap((link) => proxyModule.settingsFromLink(link)));
+
+// ---------- App lock ----------
+ipcMain.handle('lockStatus', wrap(() => lockPublic()));
+ipcMain.handle('lockSet', wrap((o) => {
+  const opcoes = o || {};
+  const atual = activeLock();
+  if (atual.enabled && !appLock.verifyPin(atual.record, opcoes.currentPin)) throw new Error('Enter the current PIN to change it.');
+  const pub = appLock.writeLock(lockConfig(), { pin: opcoes.pin, autoLockMinutes: opcoes.autoLockMinutes, unmountWhenLocked: opcoes.unmountWhenLocked });
+  saveLockConfig();
+  lockAttempts.registerSuccess();
+  startLockWatcher();
+  if (engine) engine.log(`App lock on: ${pub.autoLockMinutes ? `locks after ${pub.autoLockMinutes} min idle` : 'no idle auto-lock'}${pub.unmountWhenLocked ? ', drive unmounts while locked' : ''}.`);
+  if (engine) engine._emit();
+  return pub;
+}));
+ipcMain.handle('lockOptions', wrap((o) => {
+  const pub = appLock.updateLockOptions(lockConfig(), o || {});
+  saveLockConfig();
+  if (engine) engine._emit();
+  return pub;
+}));
+ipcMain.handle('lockDisable', wrap((pin) => {
+  const atual = activeLock();
+  if (atual.enabled && !appLock.verifyPin(atual.record, pin)) throw new Error('Wrong PIN.');
+  const pub = appLock.clearLock(lockConfig());
+  saveLockConfig();
+  lockAttempts.registerSuccess();
+  if (engine) { engine.log('App lock off.'); engine._emit(); }
+  return pub;
+}));
+ipcMain.handle('lockNow', wrap(async () => {
+  if (!activeLock().enabled) throw new Error('Turn on the app lock first.');
+  await lockApp('manual');
+  return lockPublic();
+}));
+ipcMain.handle('lockUnlock', wrap((pin) => unlockApp(pin)));

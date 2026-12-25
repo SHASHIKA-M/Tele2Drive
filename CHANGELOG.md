@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0 beta
+
+- Added a configurable connection route for the Telegram transport: MTProto (MTProxy) and SOCKS5 proxies, with `tg://proxy`, `t.me/proxy`, `tg://socks`, `t.me/socks` and `socks5://` link import, per-route reachability testing (plus a real Telegram handshake when an app key is available), and route status on the Drive dashboard and login screen. The route applies before sign-in; while a drive is mounted the saved route takes effect on the next connect because the local server keeps the Telegram client it was created with. HTTP CONNECT proxies are rejected explicitly (unsupported by the GramJS sockets), and Fake-TLS (`ee…`) secrets are reduced to their padded form, which those servers usually refuse.
+- Proxy secrets and passwords are stored under their own config keys and encrypted with Windows DPAPI (or the local AES-256-GCM fallback), like the session string, and are never returned to the window; the interface only learns whether a secret is saved.
+- Added an optional app lock: a 4–6 digit PIN (scrypt hash + constant-time check, in-memory wrong-PIN throttle that survives a restart only as a wait, not as a stored counter), idle auto-lock from 1 to 30 minutes via OS idle time, lock on Windows lock/suspend, and an option to unmount the drive while locked. While locked, every other IPC channel is refused and the state snapshot is redacted; the tray hides account names and drive letters.
+- Replaced the substring-only drive search with ranked fuzzy search (exact/token/prefix/substring scoring plus a trigram fallback for typos), strict folder-name matching, inline filters (`ext:`, `type:`, `size>`, `size<`, `after:`, `before:`) and Drive-tab filters for kind, size and last change. Results are capped at 200 and report the total number of matches.
+- Added `test/test-proxy.js`, `test/test-app-lock.js` and `test/test-busca-fuzzy.js`, and extended `build/check-wiring.js` with proxy, app-lock and search wiring checks.
+
 ## 0.15.0 beta
 
 - Added measured app/system CPU and memory trends, per-account bandwidth history, WebDAV request latency/access-pattern counters, Telegram request/cache telemetry, and adaptive per-account read/prefetch/upload concurrency with configurable resource profiles. High measured system CPU or memory pressure reduces optional work and pauses thumbnail preloading; active foreground I/O is preserved. Global cross-account bandwidth/download caps and Windows handle/worker CPU attribution are not implemented.

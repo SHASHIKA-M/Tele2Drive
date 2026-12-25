@@ -88,6 +88,8 @@
       <div class="acoes"><button class="prim" id="btSenha">Confirm</button></div>
     </div>
     <div class="acoes oculto" id="linhaTrocarChave"><button class="sec" id="btTrocarChave">Change app key</button></div>
+    <div class="acoes"><button class="sec" id="btProxyLogin" type="button">Connection route (proxy)</button></div>
+    <p class="dica" id="rotaLogin"></p>
   </section>
 
   <!-- Panel -->
@@ -98,6 +100,7 @@
       <div class="disco-info">
         <h1 id="discoTitulo">Tele2Drive</h1>
         <p id="discoSub" class="sub">Unmounted</p>
+        <small id="rotaConexao" class="rota-conexao oculto"></small>
         <div class="barra"><i style="width:2%"></i></div>
         <small id="discoUso">∞ free</small>
       </div>
@@ -123,7 +126,13 @@
     <div class="drive-lower">
       <div class="cartao">
         <h2>Search &amp; favorites</h2>
-        <div class="linha"><input class="largo" id="driveSearch" placeholder="Search files..."><label class="chave"><input id="favoritesOnly" type="checkbox"> Favorites only</label></div>
+        <div class="linha"><input class="largo" id="driveSearch" placeholder="Search files..." aria-describedby="dicaBusca"><label class="chave"><input id="favoritesOnly" type="checkbox"> Favorites only</label></div>
+        <div class="linha filtros-busca">
+          <label>Show<select id="searchKind"><option value="all">Files and folders</option><option value="files">Files only</option><option value="folders">Folders only</option></select></label>
+          <label>Size<select id="searchSize"><option value="all">Any size</option><option value="small">Under 1 MB</option><option value="medium">1 MB to 100 MB</option><option value="large">Over 100 MB</option></select></label>
+          <label>Changed<select id="searchDate"><option value="all">Any time</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="1y">Last year</option></select></label>
+        </div>
+        <p class="dica" id="dicaBusca">Typo-tolerant search. Narrow it from the box: <code>ext:pdf</code>, <code>type:folder</code>, <code>size&gt;5mb</code>, <code>after:2024-01-01</code>.</p>
         <div id="driveResults" class="file-results" aria-live="polite" aria-busy="false"><p class="vazio">Search your drive index or mark files as favorites.</p></div>
       </div>
 
@@ -312,6 +321,55 @@
       </div>
     </div>
     <div class="cartao">
+      <h2>Connection route</h2>
+      <p class="dica">Tele2Drive connects straight to Telegram. If your network blocks it, route the connection through an <b>MTProto</b> or <b>SOCKS5</b> proxy. The route also applies to the sign-in screen, so you can set it before scanning the QR code.</p>
+      <p class="dica" id="rotaStatus"></p>
+      <div class="acoes">
+        <button class="sec" id="btProxyOpcoes" type="button">Change connection route...</button>
+      </div>
+    </div>
+    <div class="cartao">
+      <h2>App lock</h2>
+      <p class="dica">Requires a PIN (4 to 6 digits) before this window can be used again after it is locked. While it is locked, the app refuses every other action and can unmount the drive so Windows Explorer cannot read it either. It is not disk encryption, and there is no PIN recovery: to remove a forgotten lock, delete the <code>lock</code> entry from <code>config.json</code> in the data folder.</p>
+      <p class="dica" id="lockStatus"></p>
+      <div id="lockDesligado">
+        <div class="linha">
+          <label>PIN (4 to 6 digits)<input id="lockPin1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
+          <label>Repeat the PIN<input id="lockPin2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
+        </div>
+        <div class="linha">
+          <label>Lock automatically after<select id="lockAutoMin">
+            <option value="0">Never (only when I lock it)</option><option value="1">1 minute idle</option><option value="5">5 minutes idle</option><option value="15">15 minutes idle</option><option value="30">30 minutes idle</option>
+          </select></label>
+        </div>
+        <label class="chave"><input type="checkbox" id="lockUnmount" checked> Unmount the drive while the window is locked</label>
+        <div class="acoes"><button class="prim" id="btLockLigar" type="button">Turn on app lock</button></div>
+      </div>
+      <div id="lockLigado" class="oculto">
+        <div class="linha">
+          <label>Lock automatically after<select id="lockAutoMinOn">
+            <option value="0">Never (only when I lock it)</option><option value="1">1 minute idle</option><option value="5">5 minutes idle</option><option value="15">15 minutes idle</option><option value="30">30 minutes idle</option>
+          </select></label>
+        </div>
+        <label class="chave"><input type="checkbox" id="lockUnmountOn"> Unmount the drive while the window is locked</label>
+        <div class="acoes">
+          <button class="sec" id="btLockSalvarOpcoes" type="button">Save lock options</button>
+          <button class="prim" id="btLockAgora" type="button">Lock now</button>
+        </div>
+        <details>
+          <summary>Change or remove the PIN</summary>
+          <div class="linha">
+            <label>Current PIN<input id="lockPinAtual" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+            <label>New PIN (4 to 6 digits)<input id="lockPinNovo" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
+          </div>
+          <div class="acoes">
+            <button class="sec" id="btLockTrocar" type="button">Change PIN</button>
+            <button class="perigo" id="btLockDesligar" type="button">Turn off app lock</button>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="cartao">
       <h2>Telegram app key</h2>
       <p class="dica" id="chaveIntro">Tele2Drive talks to Telegram with an app key (api_id and api_hash) registered at my.telegram.org.</p>
       <p class="dica" id="chaveStatus"></p>
@@ -368,9 +426,60 @@
   <div id="toast" class="toast oculto"></div>
 </main>
 
+<!-- Connection route dialog: reachable before sign-in and from Options. -->
+<dialog id="dlgProxy" class="dlg" aria-labelledby="dlgProxyTitulo">
+  <h2 id="dlgProxyTitulo">Connection route</h2>
+  <p class="dica">Pick how Tele2Drive reaches Telegram. A proxy also covers the sign-in screen. SOCKS5 needs no secret; MTProto needs the secret from the proxy link.</p>
+  <label>Route<select id="proxyTipo">
+    <option value="direct">Direct connection (no proxy)</option>
+    <option value="mtproxy">MTProto proxy</option>
+    <option value="socks5">SOCKS5 proxy</option>
+  </select></label>
+  <div id="proxyCampos" class="oculto">
+    <label>Paste a proxy link (optional)<input id="proxyLink" placeholder="tg://proxy?server=…&amp;port=443&amp;secret=…" autocomplete="off" spellcheck="false"></label>
+    <div class="acoes"><button class="sec" id="btProxyImportar" type="button">Import link</button></div>
+    <div class="linha">
+      <label>Host<input id="proxyHost" placeholder="proxy.example.com" autocomplete="off" spellcheck="false"></label>
+      <label>Port<input id="proxyPort" inputmode="numeric" placeholder="443" autocomplete="off"></label>
+    </div>
+    <label id="lblProxySecret">Secret<input id="proxySecret" placeholder="hex secret (dd… or ee… accepted)" autocomplete="off" spellcheck="false"></label>
+    <div class="linha" id="lblProxyCred">
+      <label>Username (optional)<input id="proxyUser" autocomplete="off" spellcheck="false"></label>
+      <label>Password (optional)<input id="proxyPass" type="password" autocomplete="off"></label>
+    </div>
+    <p class="dica" id="proxyAviso"></p>
+  </div>
+  <p class="dica" id="proxyResultado" role="status" aria-live="polite"></p>
+  <p class="erro-inline oculto" id="erroProxy"></p>
+  <div class="acoes">
+    <button class="prim" id="btProxySalvar" type="button">Save route</button>
+    <button class="sec" id="btProxyTestar" type="button">Test route</button>
+    <button class="sec" id="btProxyFechar" type="button">Close</button>
+  </div>
+</dialog>
+
+<!-- App lock screen: covers the whole window while the main process refuses other calls. -->
+<div id="telaBloqueio" class="bloqueio oculto" role="dialog" aria-modal="true" aria-labelledby="bloqueioTitulo">
+  <div class="bloqueio-caixa">
+    <img src="../assets/icon.png" alt="">
+    <h1 id="bloqueioTitulo">Tele2Drive is locked</h1>
+    <p class="dica" id="bloqueioDica">Enter your PIN to continue.</p>
+    <input id="pinEntrada" class="pin-entrada" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN" placeholder="••••">
+    <div class="pin-teclado" id="pinTeclado" role="group" aria-label="PIN keypad">
+      <button class="sec" type="button" data-pin="1">1</button><button class="sec" type="button" data-pin="2">2</button><button class="sec" type="button" data-pin="3">3</button>
+      <button class="sec" type="button" data-pin="4">4</button><button class="sec" type="button" data-pin="5">5</button><button class="sec" type="button" data-pin="6">6</button>
+      <button class="sec" type="button" data-pin="7">7</button><button class="sec" type="button" data-pin="8">8</button><button class="sec" type="button" data-pin="9">9</button>
+      <button class="sec" type="button" data-pin="limpar">Clear</button><button class="sec" type="button" data-pin="0">0</button><button class="sec" type="button" data-pin="apagar">⌫</button>
+    </div>
+    <p class="erro-inline oculto" id="erroPin"></p>
+    <button class="prim" id="btDesbloquear" type="button">Unlock</button>
+    <p class="dica">Forgot the PIN? See Options › App lock for how to remove the lock from the data folder.</p>
+  </div>
+</div>
+
 <footer class="rodape">
   <span>Modified by <b>SHASHIKA-M</b> · Based on KINETIX-LAB</span>
-  <span id="versaoApp">v0.13.5</span>
+  <span id="versaoApp">v0.16.0</span>
 </footer>
 <script type="module" src="app.js"></script>
 </body>

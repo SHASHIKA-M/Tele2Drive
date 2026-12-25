@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.15.0%20beta-2AABEE?style=for-the-badge" alt="Version 0.15.0 beta">
+  <img src="https://img.shields.io/badge/version-0.16.0%20beta-2AABEE?style=for-the-badge" alt="Version 0.16.0 beta">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English%20%7C%20Sinhala-3DFF9A?style=for-the-badge" alt="English and Sinhala UI options">
 </p>
@@ -53,6 +53,8 @@ Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows
 ## Features
 
 - **Easy sign-in:** QR code (default) or phone number, with two-step verification support.
+- **Connection route / proxy:** if your network blocks Telegram, route the app through an **MTProto** proxy or a **SOCKS5** proxy — before signing in as well as from Options. Paste a `tg://proxy`, `t.me/proxy`, `tg://socks` or `socks5://` link and the fields are filled in; **Test** checks the route first (a plain reachability probe, plus a real Telegram handshake when this copy has an app key) and refuses to save a route that cannot be reached. The proxy secret and password are encrypted with Windows DPAPI like the login session. HTTP proxies are not supported by the Telegram transport and are refused with a clear message; Fake-TLS (`ee…`) MTProto secrets are accepted but such servers usually reject the connection because this build has no TLS wrapper.
+- **App lock:** protect the window with a 4–6 digit PIN. Lock it yourself or let it lock after 1–30 minutes of inactivity (it never cuts a running upload short, and locks when you lock or suspend Windows). While it is locked the app refuses every other action, returns no account/file details to the window, hides drive letters and account names in the tray, and can unmount the drive so Windows Explorer cannot read it either. Wrong PINs are throttled with a growing wait. This is not disk encryption: a forgotten PIN is removed by deleting the `lock` entry from `config.json` in the data folder.
 - **Saved login:** signs in by itself on start and after a reboot; without internet it keeps retrying instead of losing the session.
 - **Drive in File Explorer:** drive letter of your choice, mounted automatically.
 - **Multiple Telegram accounts:** connect several accounts, each with its own login, private channel, index, cache and drive letter. Saved accounts reconnect at startup and auto-mount unless disabled in that account's settings. Unfinished account setup is removed when you switch away, quit, restart, or leave it idle for 15 minutes.
@@ -70,7 +72,7 @@ Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows
 - **Index recovery:** export/import a local JSON index backup. Import merges it with the current index instead of replacing it; the file contents remain in Telegram. The backup contains private file/folder names and Telegram references, so store it somewhere safe.
 - **Sync conflicts:** if two PCs independently change the same file, both versions are kept; one is named with a stable “sync conflict” suffix instead of silently discarding the other.
 - **Performance diagnostics:** the Recovery view reports measured remote-read/upload rates and bytes, RAM/disk preview-cache use and hit ratio, active/queued requests, read/upload failures, FloodWait state, mount-process status, top paths by read bytes, plus media-file HTTP range request bytes, cache-lookup ratio, and request-to-first-byte latency. These are WebDAV/request metrics, not playback sessions, WinFsp handles, player buffering, or rendered seek latency; exported diagnostics omit per-file paths and credentials.
-- **Search and favorites:** search the drive index, mark files as favorites and open a result from the app.
+- **Fuzzy search and favorites:** typo-tolerant search of the drive index (`documnt` finds `final_document_v2.pdf`), ranked with the best match first, filtered by kind, size and date, plus inline filters such as `ext:pdf`, `type:folder`, `size>5mb` and `after:2024-01-01`. Mark files as favorites and open a result from the app. Search reads the local index only.
 - **Recycle Bin:** deleted drive entries can be restored for 7 days to 1 year (30 days by default); permanently deleting an entry removes orphaned Telegram messages only when nothing else uses them; linked private-folder channels are preserved.
 - **Sync filters:** import selected categories and skip files above a chosen size.
 - **Storage overview:** see file/folder totals, largest files and recent changes.

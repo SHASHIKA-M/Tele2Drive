@@ -31,6 +31,17 @@ const siText = {
   'Start with Windows (minimized to the tray)': 'Windows සමඟ ආරම්භ කරන්න (tray වෙත කුඩා කර)',
   'Mount the drive automatically on startup': 'ආරම්භයේදී ඩ්‍රයිව් ස්වයංක්‍රීයව සම්බන්ධ කරන්න',
   'Save': 'සුරකින්න', 'Save filters': 'පෙරහන් සුරකින්න', 'Save selection': 'තේරීම සුරකින්න',
+  'Connection route (proxy)': 'සම්බන්ධතා මාර්ගය (proxy)', 'Route': 'මාර්ගය', 'Save route': 'මාර්ගය සුරකින්න',
+  'Test route': 'මාර්ගය පරීක්ෂා කරන්න', 'Close': 'වසන්න', 'PIN (4 to 6 digits)': 'PIN (අංක 4ත් 6ත් අතර)',
+  'Repeat the PIN': 'PIN එක නැවත ලියන්න', 'Lock automatically after': 'ස්වයංක්‍රීයව අගුලු දමන්න',
+  'Unmount the drive while the window is locked': 'යෙදුම අගුලු දමා ඇති විට ඩ්‍රයිව් විසන්ධි කරන්න',
+  'Turn on app lock': 'යෙදුම් අගුල සක්‍රීය කරන්න', 'Turn off app lock': 'යෙදුම් අගුල අක්‍රීය කරන්න',
+  'Change PIN': 'PIN වෙනස් කරන්න', 'Save lock options': 'අගුල් සැකසුම් සුරකින්න',
+  'Show': 'පෙන්වන්න', 'Size': 'ප්‍රමාණය', 'Changed': 'වෙනස් වූයේ',
+  'Files and folders': 'ගොනු සහ ෆෝල්ඩර', 'Files only': 'ගොනු පමණක්', 'Folders only': 'ෆෝල්ඩර පමණක්',
+  'Any size': 'ඕනෑම ප්‍රමාණයක්', 'Any time': 'ඕනෑම වේලාවක',
+  'Connection route': 'සම්බන්ධතා මාර්ගය', 'App lock': 'යෙදුම් අගුල', 'Lock now': 'දැන් අගුලු දමන්න',
+  'Unlock': 'අගුල හරින්න', 'Tele2Drive is locked': 'Tele2Drive අගුලු දමා ඇත', 'Change connection route...': 'සම්බන්ධතා මාර්ගය වෙනස් කරන්න...',
   'Sync now': 'දැන් සමමුහුර්ත කරන්න', 'Schedule': 'කාලසටහන', 'Chats to sync': 'සමමුහුර්ත කළ යුතු සංවාද',
   'Other computers': 'වෙනත් පරිගණක', 'How it looks in the drive': 'ඩ්‍රයිව් එකේ පෙනෙන ආකාරය',
   'When': 'කවදාද', 'Interval': 'කාල පරතරය', 'Every day at a time': 'සෑම දිනකම නියමිත වේලාවක',
@@ -206,16 +217,26 @@ async function searchLibrary() {
   const el = $('driveResults');
   el.setAttribute('aria-busy', 'true');
   el.innerHTML = '<p class="vazio">Searching your drive…</p>';
-  const r = await chamar(null, 'searchFiles', { query: $('driveSearch').value, favoritesOnly: $('favoritesOnly').checked });
+  const r = await chamar(null, 'searchFiles', {
+    query: $('driveSearch').value,
+    favoritesOnly: $('favoritesOnly').checked,
+    kind: $('searchKind') ? $('searchKind').value : 'all',
+    sizeRange: $('searchSize') ? $('searchSize').value : 'all',
+    dateRange: $('searchDate') ? $('searchDate').value : 'all',
+  });
   if (requestId !== librarySearchId) return;
   el.setAttribute('aria-busy', 'false');
   if (!r) { el.innerHTML = '<p class="vazio">Search failed. Check the connection and try again.</p>'; return; }
   el.innerHTML = '';
   if (!r.length) { el.innerHTML = '<p class="vazio">No files found.</p>'; return; }
+  const total = r[0] && Number.isFinite(r[0].total) ? r[0].total : r.length;
+  const resumo = document.createElement('p'); resumo.className = 'dica';
+  resumo.textContent = total > r.length ? `Showing ${r.length} of ${total} match(es), best match first.` : `${total} match(es), best match first.`;
+  el.appendChild(resumo);
   for (const f of r) {
     const row = document.createElement('div'); row.className = 'file-result';
     const name = document.createElement('span'); name.className = 'file-path'; name.textContent = f.path;
-    const size = document.createElement('small'); size.textContent = fmt(f.size);
+    const size = document.createElement('small'); size.textContent = f.type === 'dir' ? 'folder' : fmt(f.size);
     const fav = document.createElement('button'); fav.className = 'sec'; fav.textContent = f.favorite ? '★' : '☆'; fav.title = f.favorite ? 'Remove favorite' : 'Add favorite';
     fav.onclick = async () => { if (await chamar(fav, 'setFavorite', f.path, !f.favorite)) searchLibrary(); };
     const open = document.createElement('button'); open.className = 'sec'; open.textContent = 'Open';
@@ -402,6 +423,8 @@ function renderAccountSelector(s) {
 
 function render(s) {
   estado = s;
+  if (s && s.locked) { mostrarBloqueio(s.lock || { locked: true }); return; }
+  esconderBloqueio();
   renderAccountSelector(s);
   document.body.classList.toggle('light', s.theme === 'light');
   document.documentElement.dataset.glass = ['low', 'balanced', 'high', 'off'].includes(s.glass) ? s.glass : (document.documentElement.dataset.glass || 'balanced');
@@ -409,6 +432,8 @@ function render(s) {
   renderTrash(s.recycleBin || []);
   renderRecovery(s);
   const logado = s.status === 'conectado' || s.status === 'montado';
+  renderRota(s.connection);
+  renderLock(s.lock);
   if (s.versao) $('versaoApp').textContent = 'v' + s.versao;
   // The header carries navigation only after sign-in. Before that the window has a single job —
   // take the app key (public build) or show the QR code — so Options and Log stay out of the way.
@@ -602,6 +627,11 @@ $('btWinfsp').onclick = async () => { toast('Installing WinFsp... confirm the Wi
 $('btDesmontar').onclick = () => chamar($('btDesmontar'), 'desmontar');
 $('driveSearch').addEventListener('input', () => { clearTimeout(libraryTimer); libraryTimer = setTimeout(searchLibrary, 250); });
 $('favoritesOnly').addEventListener('change', searchLibrary);
+for (const id of ['searchKind', 'searchSize', 'searchDate']) {
+  const el = $(id);
+  if (el) el.addEventListener('change', searchLibrary);
+}
+$('driveSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(libraryTimer); searchLibrary(); } });
 $('btEmptyTrash').onclick = async () => { if (confirm('Permanently delete everything in the Recycle Bin?')) { if (await chamar($('btEmptyTrash'), 'emptyTrash')) { toast('Recycle Bin emptied.'); $('recycleList').dataset.sig = ''; } } };
 $('btPauseUploads').onclick = async () => { if (await chamar($('btPauseUploads'), 'pauseUploads')) toast('Uploads paused.'); };
 $('btResumeUploads').onclick = async () => { if (await chamar($('btResumeUploads'), 'resumeUploads')) toast('Uploads resumed.'); };
@@ -907,6 +937,237 @@ $('btSincronizar').onclick = async () => {
 $('btBuscar').onclick = async () => {
   const r = await chamar($('btBuscar'), 'buscarMudancas');
   if (r !== null) toast(r === true ? 'Changes from the other computer applied.' : 'Everything is already the same.');
+};
+
+// ---------- connection route (proxy) ----------
+// The same dialog opens before sign-in and from Options, so a user behind a blocked network can
+// route the connection before the QR code ever needs Telegram.
+const PROXY_DEFAULT_PORTS = { direct: 443, mtproxy: 443, socks5: 1080 };
+
+function proxyCamposVisiveis() {
+  const tipo = $('proxyTipo').value;
+  if (!$('proxyCampos')) return;
+  $('proxyCampos').classList.toggle('oculto', tipo === 'direct');
+  $('lblProxySecret').classList.toggle('oculto', tipo !== 'mtproxy');
+  $('lblProxyCred').classList.toggle('oculto', tipo !== 'socks5');
+  $('proxyAviso').textContent = tipo === 'mtproxy'
+    ? 'MTProto: paste the secret exactly as the link shows it (32 hex characters, or dd… / ee…). A Fake-TLS (ee…) proxy needs a TLS wrapper this build does not provide, so it usually refuses the connection.'
+    : tipo === 'socks5' ? 'SOCKS5: username and password are optional. HTTP proxies are not supported by the Telegram transport.' : '';
+}
+
+function renderRota(c) {
+  const ativa = !!(c && c.type && c.type !== 'direct');
+  const chip = $('rotaConexao');
+  if (chip) {
+    chip.classList.toggle('oculto', !ativa);
+    chip.textContent = ativa ? c.label : '';
+  }
+  const st = $('rotaStatus');
+  if (st) {
+    st.textContent = !c ? '' : ativa
+      ? `Saved: ${c.label}.${c.inUse && c.inUse !== c.label ? ` The current connection still uses ${c.inUse}; the new route is used on the next connect.` : ''}`
+      : 'Saved: direct connection (no proxy).';
+  }
+  const lg = $('rotaLogin');
+  if (lg) lg.textContent = ativa ? `Connection route: ${c.label}` : '';
+}
+
+function proxyLerForm() {
+  const tipo = $('proxyTipo').value;
+  return {
+    type: tipo,
+    host: $('proxyHost').value.trim(),
+    port: Number($('proxyPort').value) || PROXY_DEFAULT_PORTS[tipo] || 443,
+    secret: $('proxySecret').value.trim(),
+    username: $('proxyUser').value.trim(),
+    password: $('proxyPass').value,
+  };
+}
+
+async function abrirProxy() {
+  const info = await chamar(null, 'proxyInfo');
+  const tipo = info && info.type ? info.type : 'direct';
+  $('proxyTipo').value = ['direct', 'mtproxy', 'socks5'].includes(tipo) ? tipo : 'direct';
+  $('proxyHost').value = (info && info.host) || '';
+  $('proxyPort').value = String((info && info.port) || 443);
+  $('proxyUser').value = (info && info.username) || '';
+  $('proxySecret').value = '';
+  $('proxyPass').value = '';
+  $('proxySecret').placeholder = info && info.hasSecret ? 'saved secret (leave blank to keep it)' : 'hex secret (dd… or ee… accepted)';
+  $('proxyPass').placeholder = info && info.hasPassword ? 'saved password (leave blank to keep it)' : 'optional';
+  $('proxyLink').value = '';
+  $('proxyResultado').textContent = '';
+  $('erroProxy').classList.add('oculto');
+  proxyCamposVisiveis();
+  const dlg = $('dlgProxy');
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  setTimeout(() => $('proxyTipo').focus(), 30);
+}
+
+$('btProxyLogin').onclick = abrirProxy;
+$('btProxyOpcoes').onclick = abrirProxy;
+$('btProxyFechar').onclick = () => { const d = $('dlgProxy'); if (typeof d.close === 'function') d.close(); else d.removeAttribute('open'); };
+$('proxyTipo').addEventListener('change', () => {
+  const tipo = $('proxyTipo').value;
+  const atual = Number($('proxyPort').value);
+  if (!atual || Object.values(PROXY_DEFAULT_PORTS).includes(atual)) $('proxyPort').value = String(PROXY_DEFAULT_PORTS[tipo] || 443);
+  proxyCamposVisiveis();
+});
+$('btProxyImportar').onclick = async () => {
+  const link = $('proxyLink').value.trim();
+  if (!link) return toast('Paste a proxy link first.', true);
+  const r = await chamar($('btProxyImportar'), 'linkProxy', link);
+  if (!r) return;
+  $('proxyTipo').value = r.type;
+  $('proxyHost').value = r.host;
+  $('proxyPort').value = String(r.port);
+  $('proxyUser').value = r.username || '';
+  $('proxyPass').value = r.password || '';
+  $('proxySecret').value = r.secret || '';
+  proxyCamposVisiveis();
+  toast('Proxy link imported. Test it, then save the route.');
+};
+$('btProxyTestar').onclick = async () => {
+  const tipo = $('proxyTipo').value;
+  $('proxyResultado').textContent = 'Testing the route...';
+  const r = await chamar($('btProxyTestar'), 'testarProxy', tipo === 'direct' ? { type: 'direct' } : proxyLerForm());
+  if (!r) { $('proxyResultado').textContent = ''; return; }
+  $('proxyResultado').textContent = r.message;
+  toast(r.message, !r.ok);
+};
+$('btProxySalvar').onclick = async () => {
+  const tipo = $('proxyTipo').value;
+  const r = await chamar($('btProxySalvar'), 'salvarProxy', tipo === 'direct' ? { type: 'direct' } : proxyLerForm());
+  if (!r) return;
+  const dlg = $('dlgProxy');
+  if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open');
+  toast(r.applied === 'now' ? `Route saved: ${r.label}. Reconnecting through it now.`
+    : r.applied === 'next-connect' ? `Route saved: ${r.label}. The mounted drive keeps the current route until it is mounted again.`
+      : r.applied === 'restarted-qr' ? `Route saved: ${r.label}. The QR code is being generated again through it.`
+        : r.applied === 'after-sign-in' ? `Route saved: ${r.label}. It is used once this sign-in finishes.`
+          : `Route saved: ${r.label}. It is used on the next sign-in.`);
+  carregarOpcoes();
+  recarregarEstado();
+};
+
+// ---------- app lock ----------
+let bloqueioVisivel = false;
+function mostrarBloqueio(lock) {
+  const el = $('telaBloqueio');
+  if (!el) return;
+  // State pushes keep arriving while locked, so only the first one may reset the field and steal
+  // focus; otherwise the PIN being typed would be wiped mid-entry.
+  const jaVisivel = bloqueioVisivel;
+  el.classList.remove('oculto');
+  bloqueioVisivel = true;
+  const espera = Number(lock.retryAfterMs) || 0;
+  $('bloqueioDica').textContent = espera > 0
+    ? `Too many wrong PINs. Try again in ${Math.ceil(espera / 1000)} seconds.`
+    : 'Enter your PIN to continue.';
+  $('btDesbloquear').disabled = espera > 0;
+  if (!jaVisivel) {
+    $('pinEntrada').value = '';
+    $('erroPin').classList.add('oculto');
+    setTimeout(() => $('pinEntrada').focus(), 30);
+  }
+}
+function esconderBloqueio() {
+  if (!bloqueioVisivel) return;
+  bloqueioVisivel = false;
+  $('telaBloqueio').classList.add('oculto');
+  $('pinEntrada').value = '';
+  $('erroPin').classList.add('oculto');
+  $('btDesbloquear').disabled = false;
+}
+async function tentarDesbloquear() {
+  const pin = $('pinEntrada').value.trim();
+  const erroEl = $('erroPin');
+  erroEl.classList.add('oculto');
+  if (!pin) { erroEl.textContent = 'Enter your PIN.'; erroEl.classList.remove('oculto'); return; }
+  const botao = $('btDesbloquear');
+  botao.disabled = true;
+  try {
+    const r = await api.lockDesbloquear(pin);
+    if (!r.ok) {
+      erroEl.textContent = r.error;
+      erroEl.classList.remove('oculto');
+      $('pinEntrada').value = '';
+      $('pinEntrada').focus();
+      return;
+    }
+    esconderBloqueio();
+    if (r.data && r.data.remounted) toast('Unlocked. The drive was mounted again.');
+    const s = await chamar(null, 'estado');
+    if (s) render(s);
+  } finally { botao.disabled = false; }
+}
+$('btDesbloquear').onclick = tentarDesbloquear;
+$('pinEntrada').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tentarDesbloquear(); } });
+$('pinTeclado').addEventListener('click', (e) => {
+  const alvo = e.target.closest('[data-pin]');
+  if (!alvo) return;
+  const input = $('pinEntrada');
+  const valor = alvo.dataset.pin;
+  if (valor === 'limpar') input.value = '';
+  else if (valor === 'apagar') input.value = input.value.slice(0, -1);
+  else if (input.value.length < 6) input.value += valor;
+  input.focus();
+});
+
+function renderLock(lock) {
+  if (!lock || !$('lockDesligado')) return;
+  $('lockDesligado').classList.toggle('oculto', lock.enabled);
+  $('lockLigado').classList.toggle('oculto', !lock.enabled);
+  $('lockStatus').textContent = !lock.enabled
+    ? 'Off: the window opens without a PIN.'
+    : `On${lock.autoLockMinutes ? ` · locks after ${lock.autoLockMinutes} minute(s) idle` : ' · idle auto-lock off'}${lock.unmountWhenLocked ? ' · the drive is unmounted while locked' : ''}.`;
+  if (document.activeElement !== $('lockAutoMinOn')) $('lockAutoMinOn').value = String(lock.autoLockMinutes);
+  if (document.activeElement !== $('lockAutoMin')) $('lockAutoMin').value = String(lock.autoLockMinutes || 5);
+  if (document.activeElement !== $('lockUnmountOn')) $('lockUnmountOn').checked = !!lock.unmountWhenLocked;
+  if (document.activeElement !== $('lockUnmount')) $('lockUnmount').checked = !!lock.unmountWhenLocked;
+}
+const opcoesLock = () => ({ autoLockMinutes: Number($('lockLigado').classList.contains('oculto') ? $('lockAutoMin').value : $('lockAutoMinOn').value), unmountWhenLocked: $('lockLigado').classList.contains('oculto') ? $('lockUnmount').checked : $('lockUnmountOn').checked });
+$('btLockLigar').onclick = async () => {
+  const pin = $('lockPin1').value.trim();
+  const repetir = $('lockPin2').value.trim();
+  if (pin !== repetir) return toast('The two PINs are not the same.', true);
+  if (!/^\d{4,6}$/.test(pin)) return toast('The PIN must be 4 to 6 digits.', true);
+  const o = opcoesLock();
+  const r = await chamar($('btLockLigar'), 'lockLigar', { pin, autoLockMinutes: o.autoLockMinutes, unmountWhenLocked: o.unmountWhenLocked });
+  if (!r) return;
+  $('lockPin1').value = ''; $('lockPin2').value = '';
+  toast('App lock is on.');
+  recarregarEstado();
+};
+$('btLockSalvarOpcoes').onclick = async () => {
+  const r = await chamar($('btLockSalvarOpcoes'), 'lockOpcoes', opcoesLock());
+  if (r) { toast('Lock options saved.'); recarregarEstado(); }
+};
+$('btLockAgora').onclick = async () => {
+  const r = await chamar($('btLockAgora'), 'lockAgora');
+  if (!r) return;
+  mostrarBloqueio(r);
+};
+$('btLockTrocar').onclick = async () => {
+  const atual = $('lockPinAtual').value.trim();
+  const novo = $('lockPinNovo').value.trim();
+  if (!/^\d{4,6}$/.test(novo)) return toast('The new PIN must be 4 to 6 digits.', true);
+  const o = opcoesLock();
+  const r = await chamar($('btLockTrocar'), 'lockLigar', { currentPin: atual, pin: novo, autoLockMinutes: o.autoLockMinutes, unmountWhenLocked: o.unmountWhenLocked });
+  if (!r) return;
+  $('lockPinAtual').value = ''; $('lockPinNovo').value = '';
+  toast('PIN changed.');
+  recarregarEstado();
+};
+$('btLockDesligar').onclick = async () => {
+  const pin = $('lockPinAtual').value.trim();
+  if (!pin) return toast('Enter the current PIN to turn the lock off.', true);
+  if (!confirm('Turn off the app lock? The window will open without a PIN.')) return;
+  const r = await chamar($('btLockDesligar'), 'lockDesligar', pin);
+  if (!r) return;
+  $('lockPinAtual').value = '';
+  toast('App lock is off.');
+  recarregarEstado();
 };
 
 api.aoMudarEstado(render);

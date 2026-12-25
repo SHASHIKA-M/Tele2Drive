@@ -5,7 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { IndexStore, keyOf, norm } = require('./index-store');
 const recycleBin = require('./recycle-bin');
-const { TelegramStorage } = require('./telegram');
+const { TelegramStorage, validarChave } = require('./telegram');
 const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
@@ -18,6 +18,8 @@ const cifra = require('./cifra');
 const { OperationJournal } = require('./operation-journal');
 const { reconnectDelayMs, isPermanentReconnectError } = require('./recovery-policy');
 const { getPerformanceMonitor } = require('./performance-monitor');
+const proxyModule = require('./proxy');
+const busca = require('./busca');
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -201,6 +203,7 @@ class Engine {
     };
     return {
       status: this.status,
+      connection: this.conexaoInfo(),
       theme: this.config.theme === 'light' ? 'light' : 'dark',
       language: this.config.language === 'si' ? 'si' : 'en',
       glass: ['low', 'balanced', 'high', 'off'].includes(this.config.glass) ? this.config.glass : 'balanced',
@@ -270,10 +273,87 @@ class Engine {
     const k = this._api();
     if (!k) throw new Error('App key not configured.');
     const lim = this._limitePrevias();
-    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null, uploadLimitKBps: this._limiteUploadKBps(), cacheMaxAgeDays: this._cacheMaxAgeDays() });
+    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null, uploadLimitKBps: this._limiteUploadKBps(), cacheMaxAgeDays: this._cacheMaxAgeDays(), proxy: proxyModule.fromConfig(this.config) });
     if (this.tg.previas) this.tg.previas.limite = lim * 1024 * 1024;
     this._carregarChave();
     this._applyResourcePolicy();
+  }
+
+  // ---------- Connection route (proxy) ----------
+  /** Renderer-safe view of the saved route. Never carries the secret or the proxy password. */
+  conexaoInfo() {
+    const info = proxyModule.publicSettings(this.config);
+    return {
+      ...info,
+      active: !!(this.tg && this.tg.client && this.tg.client.connected),
+      inUse: (this.tg && this.tg.proxyLabel) || null,
+    };
+  }
+
+  /**
+   * Saves a new connection route and reconnects through it when nothing depends on the current
+   * Telegram client. A mounted drive keeps its current route until it is mounted again, because the
+   * local WebDAV server holds the client it was created with.
+   */
+  async aplicarConexao(settings) {
+    const s = proxyModule.toConfig(this.config, this._comSegredosSalvos(settings));
+    this.saveConfig(this.config);
+    const label = proxyModule.describe(s);
+    this.log(`Connection route set to ${label}.`);
+    let applied = 'next-sign-in';
+    if (this.config.session) {
+      if (this.mounter.letter) applied = 'next-connect';
+      else if (this.status === 'conectado' || this.status === 'reconectando') { this._reiniciarRota(); applied = 'now'; }
+    } else if (this.status === 'aguardando-qr') {
+      // A QR code already on screen was produced through the old route: start it again so the new
+      // route is what the phone actually talks to.
+      this.cancelQr();
+      this.startQr().catch((e) => this.log('Could not restart the QR code on the new route:', e.message));
+      applied = 'restarted-qr';
+    } else if (this.status === 'aguardando-codigo' || this.status === 'aguardando-senha') {
+      applied = 'after-sign-in';
+    }
+    this._emit();
+    return { applied, label, connection: this.conexaoInfo() };
+  }
+
+  /**
+   * The form never echoes a saved secret back to the window, so an empty secret/password field means
+   * "keep the one already stored" while the route type and host stay the same.
+   */
+  _comSegredosSalvos(settings) {
+    const entrada = settings && typeof settings === 'object' ? { ...settings } : {};
+    const atual = proxyModule.fromConfig(this.config);
+    if (entrada.type === 'mtproxy' && !String(entrada.secret || '').trim() && atual.secret) entrada.secret = atual.secret;
+    if (entrada.type === 'socks5' && !entrada.password && atual.password && String(entrada.username || '') === atual.username) entrada.password = atual.password;
+    return entrada;
+  }
+
+  _reiniciarRota() {
+    if (this.status === 'reconectando') this.pararReconexao();
+    if (this.tg) this.tg.disconnect().catch(() => {});
+    this.status = 'reconectando';
+    this.log('Reconnecting through the new connection route...');
+    this._emit();
+    this.resume().catch((e) => this.log('Reconnect through the new route failed:', e.message));
+  }
+
+  /**
+   * Verifies a candidate route before it is saved: TCP reachability first, then a real Telegram
+   * handshake when this copy has an app key. It never changes the saved route.
+   */
+  async testarConexao(settings) {
+    const s = proxyModule.normalizeSettings(this._comSegredosSalvos(settings));
+    const tcp = await proxyModule.probeRoute(s);
+    if (!tcp.ok) return { ...tcp, ok: false, telegram: null };
+    const k = this._api();
+    if (!k) return { ...tcp, telegram: null, message: `${tcp.message} Telegram itself was not contacted because this copy has no app key.` };
+    try {
+      await validarChave(k.apiId, k.apiHash, s);
+      return { ...tcp, ok: true, telegram: true, message: `${tcp.message} Telegram answered through this route.` };
+    } catch (e) {
+      return { ...tcp, ok: false, telegram: false, message: `${tcp.message} But Telegram could not be reached through it: ${e.message}` };
+    }
   }
 
   // ---------- Criptografia opcional dos arquivos ----------
@@ -837,7 +917,8 @@ class Engine {
     const transfers = this.server ? [...this.server.active.values()] : [];
     return {
       version: require('../package.json').version,
-      connection: this.status,
+      connectionState: this.status,
+      connectionRoute: proxyModule.describe(proxyModule.fromConfig(this.config)),
       hasSavedSession: !!this.config.session,
       apiKeySource: this.apiKeySource().source,
       mounted: this.mounter.letter ? `${this.mounter.letter}: (${this.mounter.mode})` : 'No',
@@ -937,14 +1018,18 @@ class Engine {
     return { files: this.index.stats().files, added, conflicts: (this.index.meta.syncConflicts || []).length };
   }
 
-  searchFiles({ query = '', favoritesOnly = false } = {}) {
-    const q = String(query || '').trim().toLocaleLowerCase();
+  /**
+   * Fuzzy search over the index (typo tolerant, token aware) with the optional filters used by the
+   * Drive tab. Favorites always float to the top of an equal-scoring result set.
+   */
+  searchFiles({ query = '', favoritesOnly = false, kind = 'all', sizeRange = 'all', dateRange = 'all', limit = busca.DEFAULT_LIMIT } = {}) {
     const favorites = new Set((this.config.favoritePaths || []).map(keyOf));
-    return [...this.index.nodes.values()].filter((n) => n.type === 'file')
-      .filter((n) => (!q || n.path.toLocaleLowerCase().includes(q)) && (!favoritesOnly || favorites.has(keyOf(n.path))))
-      .sort((a, b) => (favorites.has(keyOf(b.path)) - favorites.has(keyOf(a.path))) || a.path.localeCompare(b.path))
-      .slice(0, 200)
-      .map((n) => ({ path: n.path, size: n.size || 0, mtime: n.mtime || 0, favorite: favorites.has(keyOf(n.path)) }));
+    const nodes = [...this.index.nodes.values()]
+      .filter((n) => n.path !== '/')
+      .filter((n) => !favoritesOnly || favorites.has(keyOf(n.path)));
+    const { results, total } = busca.rankear(nodes, { query, kind: favoritesOnly && kind === 'all' ? 'all' : kind, sizeRange, dateRange, limit });
+    results.sort((a, b) => (favorites.has(keyOf(b.path)) - favorites.has(keyOf(a.path))) || (b.score - a.score) || a.path.localeCompare(b.path));
+    return results.map((r) => ({ path: r.path, size: r.size, mtime: r.mtime, type: r.type, score: r.score, favorite: favorites.has(keyOf(r.path)), total }));
   }
 
   setFavorite(p, favorite) {

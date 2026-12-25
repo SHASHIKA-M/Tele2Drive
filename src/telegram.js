@@ -11,6 +11,7 @@ const { computeCheck } = require('telegram/Password');
 const { Previas } = require('./previas');
 const { aplicarCTR, novoCifrador } = require('./cifra');
 const { UploadRateLimiter } = require('./upload-rate-limit');
+const proxyModule = require('./proxy');
 const crypto = require('crypto');
 
 const CHANNEL_TITLE = 'Tele2Drive';
@@ -67,16 +68,22 @@ function regiaoIconesPE(buf) {
 }
 
 class TelegramStorage {
-  constructor({ apiId, apiHash, session, log, cacheDir, uploadLimitKBps = 0, cacheMaxAgeDays = 0 }) {
+  constructor({ apiId, apiHash, session, log, cacheDir, uploadLimitKBps = 0, cacheMaxAgeDays = 0, proxy = null }) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
+    // Connection route: undefined = direct TCP to Telegram, otherwise an MTProto/SOCKS5 proxy.
+    // GramJS carries the proxy on the client itself, so a route change needs a new client.
+    const gramProxy = proxy ? proxyModule.toGramJs(proxy) : undefined;
+    this.proxyLabel = proxyModule.describe(proxy || proxyModule.settingsVazias('direct'));
+    if (gramProxy) this.log(`Connecting through ${this.proxyLabel}`);
     this.client = new TelegramClient(new StringSession(session || ''), this.apiId, this.apiHash, {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: 'Tele2Drive',
-      appVersion: '0.13.5',
+      appVersion: '0.16.0',
       systemVersion: 'Windows',
+      ...(gramProxy ? { proxy: gramProxy } : {}),
     });
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
@@ -1038,14 +1045,17 @@ function infoMidia(msg, { incluirCurtos = false } = {}) {
  * Checks an app key against Telegram before it gets saved: connects with an empty session and asks
  * for the server config. A bad api_id/api_hash is refused on that first call, so a typo is caught
  * right there instead of leaving the user in front of a QR code that never loads.
+ * A connection route can be passed in to prove that a proxy actually reaches Telegram.
  */
-async function validarChave(apiId, apiHash) {
+async function validarChave(apiId, apiHash, proxy = null) {
   const id = Number(String(apiId || '').trim());
   const hash = String(apiHash || '').trim().toLowerCase();
   if (!Number.isInteger(id) || id <= 0) throw new Error('api_id must be a number.');
   if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
+  const gramProxy = proxy ? proxyModule.toGramJs(proxy) : undefined;
   const c = new TelegramClient(new StringSession(''), id, hash, {
-    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.13.5', systemVersion: 'Windows',
+    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.16.0', systemVersion: 'Windows',
+    ...(gramProxy ? { proxy: gramProxy } : {}),
   });
   c.setLogLevel('error');
   try {
@@ -1059,7 +1069,7 @@ async function validarChave(apiId, apiHash) {
     const m = String((e && (e.errorMessage || e.message)) || e);
     if (/API_ID/i.test(m)) throw new Error('Telegram refused this app key (API_ID_INVALID). Check api_id and api_hash at my.telegram.org.');
     if (/FLOOD/i.test(m)) throw new Error('Telegram asked to wait a bit. Try again in a few minutes.');
-    throw new Error('Could not reach Telegram to check the key: ' + m);
+    throw new Error(`Could not reach Telegram${gramProxy ? ' through this connection route' : ''} to check the key: ${m}`);
   } finally {
     try { await c.disconnect(); } catch (e) { /* nothing to do */ }
   }

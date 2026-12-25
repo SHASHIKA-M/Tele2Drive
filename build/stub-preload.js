@@ -10,6 +10,8 @@ const canais = [
   'sair', 'abrirDados', 'opcoes', 'salvarOpcoes', 'escolherPastaCache', 'validarChaveApi',
   'salvarChaveApi', 'limparChaveApi', 'cifraLigar', 'cifraDesligar', 'cifraDesbloquear', 'cifraTrocar',
   'verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao',
+  'proxyInfo', 'proxySalvar', 'proxyTestar', 'proxyLink',
+  'lockStatus', 'lockSet', 'lockOptions', 'lockDisable', 'lockNow', 'lockUnlock',
 ];
 
 let estadoAtual = { status: 'desconectado', hasApi: false, variante: 'public', accountId: 'default', accounts: [{ id: 'default', name: 'Account 1', letter: 'T', mounted: false }], user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', miniaturas: null, previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], uploadsPaused: false, recycleBin: [], largestFiles: [], recentFiles: [], theme: 'dark', language: 'en', log: [] };
