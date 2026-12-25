@@ -53,16 +53,67 @@ public final class DriveIndex {
         return byPath.get(normalized.toLowerCase(Locale.ROOT));
     }
 
+    public enum SortOrder { NAME_ASC, NAME_DESC, SIZE_ASC, SIZE_DESC, MODIFIED_NEWEST, MODIFIED_OLDEST }
+
     public List<DriveItem> children(String parentPath) {
+        return children(parentPath, SortOrder.NAME_ASC);
+    }
+
+    public List<DriveItem> children(String parentPath, SortOrder order) {
         String parent = normalizePath(parentPath);
         List<DriveItem> result = new ArrayList<>();
         for (DriveItem item : byPath.values()) {
             String p = parentOf(item.path);
             if (p.equalsIgnoreCase(parent)) result.add(item);
         }
+        Comparator<DriveItem> comparator;
+        switch (order == null ? SortOrder.NAME_ASC : order) {
+            case NAME_DESC:
+                comparator = Comparator.comparing((DriveItem item) -> !item.directory)
+                        .thenComparing((DriveItem item) -> item.name.toLowerCase(Locale.ROOT), Comparator.reverseOrder());
+                break;
+            case SIZE_ASC:
+                comparator = Comparator.comparing((DriveItem item) -> !item.directory)
+                        .thenComparingLong(item -> item.size)
+                        .thenComparing(item -> item.name.toLowerCase(Locale.ROOT));
+                break;
+            case SIZE_DESC:
+                comparator = Comparator.comparing((DriveItem item) -> !item.directory)
+                        .thenComparing(Comparator.comparingLong((DriveItem item) -> item.size).reversed())
+                        .thenComparing(item -> item.name.toLowerCase(Locale.ROOT));
+                break;
+            case MODIFIED_NEWEST:
+                comparator = Comparator.comparing((DriveItem item) -> !item.directory)
+                        .thenComparing(Comparator.comparingLong((DriveItem item) -> item.modifiedAt).reversed())
+                        .thenComparing(item -> item.name.toLowerCase(Locale.ROOT));
+                break;
+            case MODIFIED_OLDEST:
+                comparator = Comparator.comparing((DriveItem item) -> !item.directory)
+                        .thenComparingLong(item -> item.modifiedAt)
+                        .thenComparing(item -> item.name.toLowerCase(Locale.ROOT));
+                break;
+            case NAME_ASC:
+            default:
+                comparator = Comparator.comparing((DriveItem item) -> !item.directory)
+                        .thenComparing(item -> item.name.toLowerCase(Locale.ROOT))
+                        .thenComparing(item -> item.name);
+        }
+        result.sort(comparator);
+        return Collections.unmodifiableList(result);
+    }
+
+    /** Case-insensitive search across indexed names and paths. */
+    public List<DriveItem> search(String query) {
+        String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        if (needle.isEmpty()) return Collections.emptyList();
+        List<DriveItem> result = new ArrayList<>();
+        for (DriveItem item : byPath.values()) {
+            if (item.name.toLowerCase(Locale.ROOT).contains(needle)
+                    || item.path.toLowerCase(Locale.ROOT).contains(needle)) result.add(item);
+        }
         result.sort(Comparator.comparing((DriveItem item) -> !item.directory)
                 .thenComparing(item -> item.name.toLowerCase(Locale.ROOT))
-                .thenComparing(item -> item.name));
+                .thenComparing(item -> item.path.toLowerCase(Locale.ROOT)));
         return Collections.unmodifiableList(result);
     }
 
