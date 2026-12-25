@@ -119,16 +119,16 @@ public final class DriveIndexTest {
         DriveIndex base = DriveIndex.empty().advanceMainChannelCursor(10);
         DriveIndex scanned = base.withMainChannelFile("backfill.txt", 20, 1, 100, null, null, false);
         assertNotNull(scanned.get("/backfill.txt"));
-        assertEquals(10, scanned.mainChannelLastId, "per-file imports must not move the cursor");
+        assertEquals(10, scanned.mainChannelLastId);
 
         DriveIndex incomplete = scanned.advanceMainChannelCursorAfterScan(30, false);
         assertEquals(10, incomplete.mainChannelLastId);
         DriveIndex pendingUpload = incomplete.withMainChannelFile("upload.txt", 40, 1, 200, null, null, false);
-        assertEquals(10, pendingUpload.mainChannelLastId, "an upload must not skip unscanned messages");
+        assertEquals(10, pendingUpload.mainChannelLastId);
 
         DriveIndex complete = scanned.advanceMainChannelCursorAfterScan(30, true);
         assertEquals(30, complete.mainChannelLastId);
         DriveIndex uploaded = complete.withMainChannelFile("upload.txt", 40, 1, 200, null, null, true);
-        assertEquals(40, uploaded.mainChannelLastId, "a completed backfill allows normal upload checkpoints");
+        assertEquals(40, uploaded.mainChannelLastId);
     }
 }
