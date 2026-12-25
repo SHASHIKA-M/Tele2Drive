@@ -61,17 +61,15 @@ public final class TelegramDriveBackend implements DriveBackend {
     private final Map<String, Long> chatIdsByRef;
     private volatile DriveIndex driveIndex;
     private volatile byte[] fileKey;
-    private final boolean mainChannelBackfillComplete;
     private final DriveIndexCache indexCache;
 
     private TelegramDriveBackend(Context context, TelegramSession session, long mainChannelId, Map<String, Long> chatIdsByRef,
-                                 DriveIndex driveIndex, boolean mainChannelBackfillComplete, DriveIndexCache indexCache) {
+                                 DriveIndex driveIndex, DriveIndexCache indexCache) {
         this.appContext = context.getApplicationContext();
         this.session = session;
         this.mainChannelId = mainChannelId;
         this.chatIdsByRef = Collections.unmodifiableMap(new HashMap<>(chatIdsByRef));
         this.driveIndex = driveIndex;
-        this.mainChannelBackfillComplete = mainChannelBackfillComplete;
         this.indexCache = indexCache;
         loadSavedFileKey();
     }
@@ -81,10 +79,10 @@ public final class TelegramDriveBackend implements DriveBackend {
         DriveIndexCache cache = new DriveIndexCache(new File(context.getFilesDir(), "tele2drive-index-cache.json"));
         DriveIndex remote = readLatestIndex(session, discovery.channelId);
         DriveIndex cached = cache.read(discovery.channelId);
-        BackfillResult backfill = importChannelMessagesAfterCursor(session, discovery.channelId, remote, cached);
+        DriveBackfill.Result backfill = importChannelMessagesAfterCursor(session, discovery.channelId, remote, cached);
         DriveIndex index = cached == null ? backfill.index : DriveIndex.mergeSnapshots(cached, backfill.index);
         TelegramDriveBackend backend = new TelegramDriveBackend(context, session, discovery.channelId, discovery.chatIdsByRef,
-                index, backfill.scanComplete, cache);
+                index, cache);
         backend.saveIndexCache();
         return backend;
     }
@@ -266,9 +264,10 @@ public final class TelegramDriveBackend implements DriveBackend {
             TdApi.Message sent = waitForSentMessage(pending, listener);
             long messageId = sent.id;
             long modified = Math.max(0, sent.date) * 1000L;
-            // An upload must not move the cursor past messages left by an incomplete backfill.
-            DriveIndex updated = driveIndex.withMainChannelFile(displayName, messageId, size, modified,
-                    cipherIv, sha256, mainChannelBackfillComplete);
+            // Uploads are known-message entries. Leave cursor advancement to a complete history
+            // scan so messages arriving after discovery but before this upload are not skipped.
+            DriveIndex updated = driveIndex.withMainChannelFileForUpload(displayName, messageId, size, modified,
+                    cipherIv, sha256);
             driveIndex = updated;
             saveIndexCache();
             progress(listener, "Saving your drive index…", 94);
@@ -424,8 +423,8 @@ public final class TelegramDriveBackend implements DriveBackend {
         return DriveIndex.parse(readUtf8Bounded(new File(downloaded.local.path), 64 * 1024 * 1024));
     }
 
-    private static BackfillResult importChannelMessagesAfterCursor(TelegramSession session, long chatId,
-                                                                    DriveIndex base, DriveIndex cached) throws Exception {
+    private static DriveBackfill.Result importChannelMessagesAfterCursor(TelegramSession session, long chatId,
+                                                                          DriveIndex base, DriveIndex cached) throws Exception {
         DriveBackfill.History history = new DriveBackfill.History() {
             @Override public DriveBackfill.Page page(long fromMessageId, int limit) throws Exception {
                 TdApi.Messages page = (TdApi.Messages) session.request(
@@ -440,17 +439,7 @@ public final class TelegramDriveBackend implements DriveBackend {
                 return new DriveBackfill.Page(messages);
             }
         };
-        DriveBackfill.Result result = DriveBackfill.scan(history, base, cached, HISTORY_PAGE, MAX_BACKFILL_FILES);
-        return new BackfillResult(result.index, result.scanComplete);
-    }
-
-    private static final class BackfillResult {
-        final DriveIndex index;
-        final boolean scanComplete;
-        BackfillResult(DriveIndex index, boolean scanComplete) {
-            this.index = index;
-            this.scanComplete = scanComplete;
-        }
+        return DriveBackfill.scan(history, base, cached, HISTORY_PAGE, MAX_BACKFILL_FILES);
     }
 
     private TdApi.Message waitForSentMessage(TdApi.Message initial) throws Exception {

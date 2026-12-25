@@ -260,6 +260,12 @@ public final class DriveIndex {
         return withMainChannelFile(fileName, messageId, size, modifiedAt, null, null, false, false);
     }
 
+    /** Adds an upload without skipping messages that may arrive after the last completed scan. */
+    DriveIndex withMainChannelFileForUpload(String fileName, long messageId, long size, long modifiedAt,
+                                            String cipherIv, String sha256) {
+        return withMainChannelFile(fileName, messageId, size, modifiedAt, cipherIv, sha256, false, true);
+    }
+
     private DriveIndex withMainChannelFile(String fileName, long messageId, long size, long modifiedAt,
                                            String cipherIv, String sha256, boolean advanceCursor, boolean clearTombstone) {
         String safe = safeFileName(fileName, messageId);

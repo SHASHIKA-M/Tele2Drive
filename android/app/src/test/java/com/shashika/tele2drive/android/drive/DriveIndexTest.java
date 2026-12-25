@@ -222,7 +222,7 @@ public final class DriveIndexTest {
         assertTrue(merged.metadata().optJSONObject("recycleBinRemoved").has(trash.id));
     }
 
-    @Test public void incompleteBackfillAndPendingUploadDoNotAdvanceCursor() throws Exception {
+    @Test public void incompleteBackfillAndUploadsDoNotAdvanceCursor() throws Exception {
         DriveIndex base = DriveIndex.empty().advanceMainChannelCursor(10);
         DriveIndex scanned = base.withMainChannelFileForBackfill("backfill.txt", 20, 1, 100);
         assertNotNull(scanned.get("/backfill.txt"));
@@ -230,12 +230,14 @@ public final class DriveIndexTest {
 
         DriveIndex incomplete = scanned.advanceMainChannelCursorAfterScan(30, false);
         assertEquals(10, incomplete.mainChannelLastId);
-        DriveIndex pendingUpload = incomplete.withMainChannelFile("upload.txt", 40, 1, 200, null, null, false);
+        DriveIndex pendingUpload = incomplete.withMainChannelFileForUpload("upload.txt", 40, 1, 200, null, null);
         assertEquals(10, pendingUpload.mainChannelLastId);
 
         DriveIndex complete = scanned.advanceMainChannelCursorAfterScan(30, true);
         assertEquals(30, complete.mainChannelLastId);
-        DriveIndex uploaded = complete.withMainChannelFile("upload.txt", 40, 1, 200, null, null, true);
-        assertEquals(40, uploaded.mainChannelLastId);
+        DriveIndex uploaded = complete.withMainChannelFileForUpload("upload.txt", 40, 1, 200, null, null);
+        assertEquals(30, uploaded.mainChannelLastId);
+        DriveIndex nextCompleteScan = uploaded.advanceMainChannelCursorAfterScan(40, true);
+        assertEquals(40, nextCompleteScan.mainChannelLastId);
     }
 }
