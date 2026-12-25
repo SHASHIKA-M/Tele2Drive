@@ -9,6 +9,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -47,6 +50,8 @@ public final class MainActivity extends Activity {
     private TextView messageView;
     private TelegramSession.Step activeStep = TelegramSession.Step.STARTING;
     private Tele2DriveApplication app;
+    private String currentDirectory = "/";
+    private DriveIndex.SortOrder sortOrder = DriveIndex.SortOrder.NAME_ASC;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -154,17 +159,51 @@ public final class MainActivity extends Activity {
             actions.addView(find, matchWrap());
             return;
         }
+
         DriveIndex index = backend.index();
+        if (index.get(currentDirectory) == null || !index.get(currentDirectory).directory) currentDirectory = "/";
         messageView.setText("Drive loaded · " + index.size() + " indexed item(s)");
-        List<DriveItem> rootItems = index.children("/");
-        int shown = 0;
-        for (DriveItem item : rootItems) {
-            if (shown++ >= 12) break;
-            String suffix = item.directory ? "Folder" : android.text.format.Formatter.formatFileSize(this, item.size);
-            actions.addView(text(item.name + "  ·  " + suffix, 14, MUTED, false), matchWrap());
-            addGap(actions, 5);
+
+        LinearLayout navigation = new LinearLayout(this);
+        navigation.setOrientation(LinearLayout.HORIZONTAL);
+        TextView location = text(currentDirectory.equals("/") ? "My Drive" : currentDirectory, 14, WHITE, true);
+        location.setGravity(Gravity.CENTER_VERTICAL);
+        navigation.addView(location, new LinearLayout.LayoutParams(0, dp(48), 1));
+        if (!currentDirectory.equals("/")) {
+            Button up = button("Up");
+            up.setOnClickListener(v -> {
+                int slash = currentDirectory.lastIndexOf('/');
+                currentDirectory = slash <= 0 ? "/" : currentDirectory.substring(0, slash);
+                renderDriveControls();
+            });
+            navigation.addView(up, new LinearLayout.LayoutParams(dp(76), dp(48)));
         }
-        if (rootItems.size() > 12) actions.addView(text("Open the file picker to browse the rest…", 13, MUTED, false));
+        actions.addView(navigation, matchWrap());
+
+        EditText search = input("Search files and folders…", InputType.TYPE_CLASS_TEXT);
+        LinearLayout itemContainer = new LinearLayout(this);
+        itemContainer.setOrientation(LinearLayout.VERTICAL);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                populateDriveItems(itemContainer, index, s == null ? "" : s.toString());
+            }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        actions.addView(search, matchWrap());
+        addGap(actions, 8);
+
+        Button sort = button("Sort: " + sortLabel(sortOrder));
+        sort.setOnClickListener(v -> {
+            sortOrder = nextSortOrder(sortOrder);
+            sort.setText("Sort: " + sortLabel(sortOrder));
+            populateDriveItems(itemContainer, index, search.getText().toString());
+        });
+        actions.addView(sort, matchWrap());
+        addGap(actions, 8);
+        actions.addView(itemContainer, matchWrap());
+        populateDriveItems(itemContainer, index, "");
+
         addGap(actions, 10);
         Button browse = button("Browse in Android file picker");
         browse.setOnClickListener(v -> openCloudPicker());
@@ -177,6 +216,67 @@ public final class MainActivity extends Activity {
         Button refresh = button("Refresh from Telegram");
         refresh.setOnClickListener(v -> refreshDrive(refresh));
         actions.addView(refresh, matchWrap());
+    }
+
+    private void populateDriveItems(LinearLayout container, DriveIndex index, String query) {
+        container.removeAllViews();
+        List<DriveItem> items = query == null || query.trim().isEmpty()
+                ? index.children(currentDirectory, sortOrder) : index.search(query);
+        if (items.isEmpty()) {
+            container.addView(text(query == null || query.trim().isEmpty()
+                    ? "This folder is empty." : "No matching files or folders.", 14, MUTED, false), matchWrap());
+            return;
+        }
+        int shown = 0;
+        for (DriveItem item : items) {
+            if (shown++ >= 100) {
+                container.addView(text("Showing first 100 results. Refine your search to see more.", 12, MUTED, false), matchWrap());
+                break;
+            }
+            String suffix = item.directory ? "Folder" : android.text.format.Formatter.formatFileSize(this, item.size);
+            Button entry = button((item.directory ? "📁  " : "📄  ") + item.name + "   ·   " + suffix);
+            entry.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            entry.setOnClickListener(v -> {
+                if (item.directory) {
+                    currentDirectory = item.path;
+                    renderDriveControls();
+                } else {
+                    openDriveFile(item);
+                }
+            });
+            container.addView(entry, matchWrap());
+            addGap(container, 5);
+        }
+    }
+
+    private void openDriveFile(DriveItem item) {
+        try {
+            Uri uri = DocumentsContract.buildDocumentUri(
+                    "com.shashika.tele2drive.android.documents", item.path);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "*/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(intent);
+        } catch (Exception e) {
+            messageView.setText("No compatible app can open this file. Use the Android file picker to choose another app.");
+        }
+    }
+
+    private static DriveIndex.SortOrder nextSortOrder(DriveIndex.SortOrder current) {
+        DriveIndex.SortOrder[] values = DriveIndex.SortOrder.values();
+        return values[(current.ordinal() + 1) % values.length];
+    }
+
+    private static String sortLabel(DriveIndex.SortOrder order) {
+        switch (order) {
+            case NAME_DESC: return "Name (Z–A)";
+            case SIZE_ASC: return "Size (smallest)";
+            case SIZE_DESC: return "Size (largest)";
+            case MODIFIED_NEWEST: return "Recently modified";
+            case MODIFIED_OLDEST: return "Oldest modified";
+            case NAME_ASC:
+            default: return "Name (A–Z)";
+        }
     }
 
     private void discoverDrive(Button button) {
