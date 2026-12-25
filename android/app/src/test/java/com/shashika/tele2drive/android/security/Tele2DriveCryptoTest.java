@@ -3,6 +3,8 @@ package com.shashika.tele2drive.android.security;
 import org.junit.Test;
 
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Properties;
 
@@ -15,7 +17,7 @@ public final class Tele2DriveCryptoTest {
         Properties values = new Properties();
         try (InputStream input = getClass().getClassLoader().getResourceAsStream("desktop-crypto-vector.properties")) {
             if (input == null) throw new AssertionError("Missing Windows-client crypto fixture.");
-            values.load(input);
+            values.load(new InputStreamReader(input, StandardCharsets.UTF_8));
         }
         return values;
     }
