@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.provider.OpenableColumns;
 
 import com.shashika.tele2drive.android.security.FileKeyVault;
+import com.shashika.tele2drive.android.security.SafeText;
 import com.shashika.tele2drive.android.security.SecureValues;
 import com.shashika.tele2drive.android.security.Tele2DriveCrypto;
 import com.shashika.tele2drive.android.telegram.TelegramSession;
@@ -495,7 +496,8 @@ public final class TelegramDriveBackend implements DriveBackend {
             }
             if (current.sendingState instanceof TdApi.MessageSendingStateFailed) {
                 TdApi.Error error = ((TdApi.MessageSendingStateFailed) current.sendingState).error;
-                throw new IOException("Telegram upload failed: " + (error == null ? "unknown error" : error.message));
+                String message = error == null || error.message == null ? "unknown error" : error.message;
+                throw new IOException("Telegram upload failed: " + SafeText.redact(message));
             }
             if (listener != null && listener.isCancelled()) {
                 TdApi.File file = fileFor(current.content);

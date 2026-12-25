@@ -8,6 +8,8 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsProvider;
 import android.webkit.MimeTypeMap;
 
+import com.shashika.tele2drive.android.security.SafeText;
+
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -98,7 +100,7 @@ public final class Tele2DriveDocumentsProvider extends DocumentsProvider {
             READERS.execute(() -> copyToPipe(backend, item.path, pipe[0], signal));
             return pipe[1];
         } catch (IOException e) {
-            throw new FileNotFoundException(e.getMessage());
+            throw new FileNotFoundException(SafeText.redact(e.getMessage()));
         }
     }
 

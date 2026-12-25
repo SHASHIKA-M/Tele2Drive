@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Build;
 
 import com.shashika.tele2drive.android.BuildConfig;
+import com.shashika.tele2drive.android.security.SafeText;
 import com.shashika.tele2drive.android.security.SecureValues;
 
 import org.drinkless.tdlib.Client;
@@ -92,7 +93,7 @@ public final class TelegramSession {
         TdApi.Object result = response.get();
         if (result instanceof TdApi.Error) {
             TdApi.Error error = (TdApi.Error) result;
-            throw new IOException(error.code + ": " + error.message);
+            throw new IOException(SafeText.redact(error.code + ": " + error.message));
         }
         return result;
     }
@@ -191,7 +192,8 @@ public final class TelegramSession {
     }
 
     private void report(Step step, String message) {
-        if (listener != null) listener.onStep(step, message == null ? "Telegram error." : message);
+        String safeMessage = SafeText.redact(message == null ? "Telegram error." : message);
+        if (listener != null) listener.onStep(step, safeMessage);
     }
 
     private static String safeMessage(Throwable error) {

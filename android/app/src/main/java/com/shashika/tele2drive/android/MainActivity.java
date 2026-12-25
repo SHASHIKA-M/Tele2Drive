@@ -30,6 +30,7 @@ import com.shashika.tele2drive.android.drive.DriveBackendRegistry;
 import com.shashika.tele2drive.android.drive.DriveIndex;
 import com.shashika.tele2drive.android.drive.DriveItem;
 import com.shashika.tele2drive.android.drive.TelegramDriveBackend;
+import com.shashika.tele2drive.android.security.SafeText;
 import com.shashika.tele2drive.android.security.SecureValues;
 import com.shashika.tele2drive.android.telegram.TelegramSession;
 
@@ -278,7 +279,7 @@ public final class MainActivity extends Activity {
                     if (isDestroyed()) return;
                     stateView.setText(cancelled.get() ? "Upload cancelled" : "Upload failed");
                     renderDriveControls();
-                    messageView.setText(e.getMessage() == null ? "Could not upload this file." : e.getMessage());
+                    showError(e.getMessage() == null ? "Could not upload this file." : e.getMessage());
                 });
             }
         });
@@ -578,7 +579,7 @@ public final class MainActivity extends Activity {
                 output.flush();
                 runOnUiThread(() -> { if (!isDestroyed()) { stateView.setText("Telegram connected"); showMessage("Saved copy to your device."); } });
             } catch (Exception e) {
-                runOnUiThread(() -> { if (!isDestroyed()) { stateView.setText("Download failed"); showMessage(e.getMessage() == null ? "Could not save this file." : e.getMessage()); } });
+                runOnUiThread(() -> { if (!isDestroyed()) { stateView.setText("Download failed"); showError(e.getMessage() == null ? "Could not save this file." : e.getMessage()); } });
             }
         });
     }
@@ -597,7 +598,7 @@ public final class MainActivity extends Activity {
                             currentPath = "/";
                             runOnUiThread(() -> { if (!isDestroyed()) { renderDriveControls(); showMessage("Moved to Recycle Bin. The Telegram message is retained for recovery."); } });
                         } catch (Exception e) {
-                            runOnUiThread(() -> { if (!isDestroyed()) showMessage(e.getMessage() == null ? "Could not move this item." : e.getMessage()); });
+                            runOnUiThread(() -> { if (!isDestroyed()) showError(e.getMessage() == null ? "Could not move this item." : e.getMessage()); });
                         }
                     });
                 }).show();
@@ -646,7 +647,7 @@ public final class MainActivity extends Activity {
                 String path = backend.restoreFromRecycleBin(id);
                 runOnUiThread(() -> { if (!isDestroyed()) { currentPath = "/"; renderDriveControls(); showMessage("Restored " + (path == null ? "item" : path) + "."); } });
             } catch (Exception e) {
-                runOnUiThread(() -> { if (!isDestroyed()) showMessage(e.getMessage() == null ? "Could not restore this item." : e.getMessage()); });
+                runOnUiThread(() -> { if (!isDestroyed()) showError(e.getMessage() == null ? "Could not restore this item." : e.getMessage()); });
             }
         });
     }
@@ -691,6 +692,10 @@ public final class MainActivity extends Activity {
         if (messageView != null) messageView.setText(translate(message));
     }
 
+    private void showError(String message) {
+        showMessage(SafeText.redact(message));
+    }
+
     private void promptChangeEncryptionPassword(TelegramDriveBackend backend) {
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
@@ -714,7 +719,7 @@ public final class MainActivity extends Activity {
                             backend.changeEncryptionPassword(current.getText().toString(), newValue);
                             runOnUiThread(() -> { if (!isDestroyed()) { renderDriveControls(); showMessage("Vault password changed and shared index updated."); } });
                         } catch (Exception e) {
-                            runOnUiThread(() -> { if (!isDestroyed()) showMessage(e.getMessage() == null ? "Could not change the vault password." : e.getMessage()); });
+                            runOnUiThread(() -> { if (!isDestroyed()) showError(e.getMessage() == null ? "Could not change the vault password." : e.getMessage()); });
                         }
                     });
                 }).show();
@@ -770,7 +775,7 @@ public final class MainActivity extends Activity {
                                 if (isDestroyed()) return;
                                 stateView.setText("Encryption setup failed");
                                 renderDriveControls();
-                                messageView.setText(e.getMessage() == null ? "Could not set up encryption." : e.getMessage());
+                                showError(e.getMessage() == null ? "Could not set up encryption." : e.getMessage());
                             });
                         }
                     });
@@ -795,7 +800,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     stateView.setText("Could not load drive");
-                    messageView.setText(e.getMessage() == null ? "Could not load the Tele2Drive channel." : e.getMessage());
+                    showError(e.getMessage() == null ? "Could not load the Tele2Drive channel." : e.getMessage());
                     renderDriveControls();
                 });
             }
@@ -820,7 +825,7 @@ public final class MainActivity extends Activity {
                     if (isDestroyed()) return;
                     stateView.setText("Refresh failed");
                     renderDriveControls();
-                    showMessage(e.getMessage() == null ? "Could not refresh the drive." : e.getMessage());
+                    showError(e.getMessage() == null ? "Could not refresh the drive." : e.getMessage());
                 });
             }
         });
@@ -852,7 +857,8 @@ public final class MainActivity extends Activity {
         if (isFinishing() || isDestroyed()) return;
         if (step != TelegramSession.Step.ERROR) activeStep = step;
         stateView.setText(translate(step == TelegramSession.Step.ERROR ? "Needs attention" : label(step)));
-        showMessage(message);
+        if (step == TelegramSession.Step.ERROR) showError(message);
+        else showMessage(message);
         if (step == TelegramSession.Step.ERROR) renderControls(activeStep, message);
         else renderControls(step, null);
     }
@@ -860,7 +866,7 @@ public final class MainActivity extends Activity {
     private void renderApiForm(String message) {
         activeStep = TelegramSession.Step.STARTING;
         stateView.setText("Set up your connection");
-        messageView.setText(message);
+        showError(message);
         actions.removeAllViews();
         actions.addView(sectionLabel("CONNECT TELEGRAM"));
         addGap(actions, 10);
@@ -926,7 +932,7 @@ public final class MainActivity extends Activity {
             form.addView(text(instruction, 13, MUTED, false));
             if (error != null) {
                 addGap(form, 10);
-                form.addView(text(error, 13, Color.rgb(255, 165, 153), true));
+                form.addView(text(SafeText.redact(error), 13, Color.rgb(255, 165, 153), true));
             }
             addGap(form, 16);
             EditText value = input(hint, type);
@@ -963,7 +969,7 @@ public final class MainActivity extends Activity {
         } else if (step == TelegramSession.Step.OTHER) {
             actions.addView(text("This authorization state needs an additional Telegram login step; it is not handled in this first pass.", 14, MUTED, false));
         } else if (step == TelegramSession.Step.ERROR && error != null) {
-            actions.addView(text(error, 14, Color.rgb(255, 170, 150), false));
+            actions.addView(text(SafeText.redact(error), 14, Color.rgb(255, 170, 150), false));
         }
     }
 
