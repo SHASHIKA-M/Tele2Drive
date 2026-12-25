@@ -113,6 +113,43 @@ public final class Tele2DriveCryptoTest {
         } catch (IllegalArgumentException expected) { }
     }
 
+    @Test public void normalizesUnicodePasswordsAndRotatesVault() throws Exception {
+        byte[] key = Base64.getDecoder().decode(vector().getProperty("key"));
+        String composed = "p\u00e4ssword-\u2603";
+        String decomposed = "pa\u0308ssword-\u2603";
+        FileKeyVault original = Tele2DriveCrypto.wrapKey(key, composed);
+        assertArrayEquals(key, Tele2DriveCrypto.unlock(original, decomposed));
+
+        FileKeyVault rotated = Tele2DriveCrypto.wrapKey(key, "replacement-password");
+        assertEquals(Tele2DriveCrypto.keyId(key), rotated.id);
+        assertArrayEquals(key, Tele2DriveCrypto.unlock(rotated, "replacement-password"));
+        try {
+            Tele2DriveCrypto.unlock(rotated, composed);
+            fail("The old password must not unlock a rotated vault.");
+        } catch (javax.crypto.AEADBadTagException expected) { }
+    }
+
+    @Test public void rejectsMissingMalformedAndUnsupportedVaultFields() throws Exception {
+        Properties values = vector();
+        FileKeyVault[] invalid = {
+                new FileKeyVault(1, values.getProperty("keyId"), null, values.getProperty("gcmIv"),
+                        values.getProperty("wrappedKey"), values.getProperty("tag"), 1),
+                new FileKeyVault(2, values.getProperty("keyId"), values.getProperty("salt"),
+                        values.getProperty("gcmIv"), values.getProperty("wrappedKey"), values.getProperty("tag"), 1),
+                new FileKeyVault(1, values.getProperty("keyId"), values.getProperty("salt"),
+                        values.getProperty("gcmIv"), Base64.getEncoder().encodeToString(new byte[4]),
+                        values.getProperty("tag"), 1),
+                new FileKeyVault(1, values.getProperty("keyId"), "not base64!", values.getProperty("gcmIv"),
+                        values.getProperty("wrappedKey"), values.getProperty("tag"), 1)
+        };
+        for (FileKeyVault vault : invalid) {
+            try {
+                Tele2DriveCrypto.unlock(vault, values.getProperty("password"));
+                fail("Malformed vault fields must be rejected.");
+            } catch (IllegalArgumentException | SecurityException expected) { }
+        }
+    }
+
     @Test public void decryptsCtrRangesAcrossCounterWrap() throws Exception {
         Properties values = vector();
         byte[] key = Base64.getDecoder().decode(values.getProperty("key"));

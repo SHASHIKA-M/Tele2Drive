@@ -77,11 +77,14 @@ public final class Tele2DriveCrypto {
     public static byte[] unlock(FileKeyVault vault, String password) throws Exception {
         if (vault == null || vault.version != 1) throw new IllegalArgumentException("Unsupported Tele2Drive key-vault version.");
         requirePassword(password);
+        if (vault.saltBase64 == null || vault.ivBase64 == null || vault.encryptedKeyBase64 == null || vault.tagBase64 == null) {
+            throw new IllegalArgumentException("Invalid Tele2Drive key-vault fields.");
+        }
         byte[] salt = unb64(vault.saltBase64);
         byte[] iv = unb64(vault.ivBase64);
         byte[] ciphertext = unb64(vault.encryptedKeyBase64);
         byte[] tag = unb64(vault.tagBase64);
-        if (salt.length != SALT_BYTES || iv.length != GCM_IV_BYTES || tag.length != GCM_TAG_BYTES) {
+        if (salt.length != SALT_BYTES || iv.length != GCM_IV_BYTES || ciphertext.length != KEY_BYTES || tag.length != GCM_TAG_BYTES) {
             throw new IllegalArgumentException("Invalid Tele2Drive key-vault fields.");
         }
         byte[] wrapped = new byte[ciphertext.length + tag.length];
