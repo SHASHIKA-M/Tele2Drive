@@ -38,8 +38,13 @@ public final class Tele2DriveCrypto {
     public static CreatedVault createVaultWithKey(String password) throws Exception {
         requirePassword(password);
         byte[] key = new byte[KEY_BYTES];
-        RANDOM.nextBytes(key);
-        return new CreatedVault(key, wrapKey(key, password));
+        try {
+            RANDOM.nextBytes(key);
+            return new CreatedVault(key, wrapKey(key, password));
+        } catch (Exception error) {
+            Arrays.fill(key, (byte) 0);
+            throw error;
+        }
     }
 
     public static final class CreatedVault {
@@ -77,7 +82,9 @@ public final class Tele2DriveCrypto {
     public static byte[] unlock(FileKeyVault vault, String password) throws Exception {
         if (vault == null || vault.version != 1) throw new IllegalArgumentException("Unsupported Tele2Drive key-vault version.");
         requirePassword(password);
-        if (vault.saltBase64 == null || vault.ivBase64 == null || vault.encryptedKeyBase64 == null || vault.tagBase64 == null) {
+        if (vault.id == null || !vault.id.matches("(?i)[a-f0-9]{16}")
+                || vault.saltBase64 == null || vault.ivBase64 == null
+                || vault.encryptedKeyBase64 == null || vault.tagBase64 == null) {
             throw new IllegalArgumentException("Invalid Tele2Drive key-vault fields.");
         }
         byte[] salt = unb64(vault.saltBase64);

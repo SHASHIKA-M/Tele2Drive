@@ -50,7 +50,8 @@ public final class SecureValues {
         put(context, name, value, false);
     }
 
-    private static void putDurable(Context context, String name, String value) {
+    /** Synchronously persists a security-critical value before dependent state is published. */
+    public static void putDurable(Context context, String name, String value) {
         put(context, name, value, true);
     }
 

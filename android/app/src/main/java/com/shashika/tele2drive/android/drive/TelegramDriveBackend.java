@@ -100,9 +100,16 @@ public final class TelegramDriveBackend implements DriveBackend {
         FileKeyVault vault = driveIndex.encryptionVault();
         if (vault == null) throw new IOException("This Telegram drive has no encryption vault.");
         byte[] unlocked = Tele2DriveCrypto.unlock(vault, password);
-        if (fileKey != null) Arrays.fill(fileKey, (byte) 0);
+        try {
+            // Keep the previous in-memory key active if durable keystore storage fails.
+            SecureValues.putDurable(appContext, "file.encryption-key", Base64.getEncoder().encodeToString(unlocked));
+        } catch (Exception error) {
+            Arrays.fill(unlocked, (byte) 0);
+            throw error;
+        }
+        byte[] oldKey = fileKey;
         fileKey = unlocked;
-        SecureValues.put(appContext, "file.encryption-key", Base64.getEncoder().encodeToString(unlocked));
+        if (oldKey != null) Arrays.fill(oldKey, (byte) 0);
     }
 
     /** Creates a shared v1 key vault on first use, or unlocks the existing one. */
@@ -133,12 +140,15 @@ public final class TelegramDriveBackend implements DriveBackend {
         DriveIndex previous = driveIndex;
         try {
             FileKeyVault changed = Tele2DriveCrypto.wrapKey(key, newPassword);
-            driveIndex = driveIndex.withEncryptionVault(changed);
+            DriveIndex updated = driveIndex.withEncryptionVault(changed);
+            // Rotation changes only the wrapper, not the file key. Store that same key before
+            // publishing so a keystore failure cannot leave a new vault with an unstored key.
+            SecureValues.putDurable(appContext, "file.encryption-key", Base64.getEncoder().encodeToString(key));
+            driveIndex = updated;
             publishIndexAfterLocalUpdate(previous);
             byte[] oldKey = fileKey;
             fileKey = key.clone();
             if (oldKey != null) Arrays.fill(oldKey, (byte) 0);
-            SecureValues.put(appContext, "file.encryption-key", Base64.getEncoder().encodeToString(fileKey));
         } finally { Arrays.fill(key, (byte) 0); }
     }
 

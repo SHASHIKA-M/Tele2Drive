@@ -10,6 +10,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 
 /** Private, atomically replaced local snapshot used to avoid losing unsynchronized index changes. */
 final class DriveIndexCache {
@@ -37,7 +39,7 @@ final class DriveIndexCache {
         }
     }
 
-    void write(long channelId, DriveIndex index) throws IOException {
+    synchronized void write(long channelId, DriveIndex index) throws IOException {
         if (index == null) throw new IOException("Cannot cache an empty index reference.");
         File parent = file.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
@@ -51,8 +53,10 @@ final class DriveIndexCache {
                 output.write(bytes);
                 output.getFD().sync();
             }
-            // Linux/Android rename replacement keeps the previous complete snapshot if writing fails.
-            if (!temporary.renameTo(file)) throw new IOException("Could not replace the cached Tele2Drive index.");
+            // Replace only after the complete temporary file has been synced. If writing or the
+            // atomic move fails, the previous complete snapshot remains available for recovery.
+            Files.move(temporary.toPath(), file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (JSONException error) {
             throw new IOException("Could not serialize the cached Tele2Drive index.", error);
         } finally {

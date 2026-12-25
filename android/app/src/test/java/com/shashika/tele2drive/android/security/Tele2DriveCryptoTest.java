@@ -139,6 +139,10 @@ public final class Tele2DriveCryptoTest {
                 new FileKeyVault(1, values.getProperty("keyId"), values.getProperty("salt"),
                         values.getProperty("gcmIv"), Base64.getEncoder().encodeToString(new byte[4]),
                         values.getProperty("tag"), 1),
+                new FileKeyVault(1, null, values.getProperty("salt"), values.getProperty("gcmIv"),
+                        values.getProperty("wrappedKey"), values.getProperty("tag"), 1),
+                new FileKeyVault(1, "not-a-key-id", values.getProperty("salt"), values.getProperty("gcmIv"),
+                        values.getProperty("wrappedKey"), values.getProperty("tag"), 1),
                 new FileKeyVault(1, values.getProperty("keyId"), "not base64!", values.getProperty("gcmIv"),
                         values.getProperty("wrappedKey"), values.getProperty("tag"), 1)
         };

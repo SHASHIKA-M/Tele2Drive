@@ -34,6 +34,35 @@ public final class DriveIndexCacheTest {
         }
     }
 
+    @Test public void interruptedTemporaryWritesPreserveCommittedSnapshot() throws Exception {
+        File folder = Files.createTempDirectory("tele2drive-cache-interrupted-test").toFile();
+        try {
+            File file = new File(folder, "index.json");
+            DriveIndexCache cache = new DriveIndexCache(file);
+            DriveIndex original = DriveIndex.empty().withMainChannelFile("original.txt", 7, 3, 100);
+            cache.write(42, original);
+
+            // A directory at the temporary path forces the write to fail before replacement.
+            File temporary = new File(file.getPath() + ".tmp");
+            assertTrue(temporary.mkdir());
+            try {
+                cache.write(42, original.withMainChannelFile("new.txt", 8, 2, 200));
+                fail("The interrupted write must be reported.");
+            } catch (IOException expected) { }
+            DriveIndex restored = cache.read(42);
+            assertNotNull(restored.get("/original.txt"));
+            assertNull(restored.get("/new.txt"));
+
+            // A process can die after writing only part of a temporary file. It is never loaded.
+            Files.write(temporary.toPath(), "partial json".getBytes(StandardCharsets.UTF_8));
+            restored = cache.read(42);
+            assertNotNull(restored.get("/original.txt"));
+            assertNull(restored.get("/new.txt"));
+        } finally {
+            deleteRecursively(folder);
+        }
+    }
+
     @Test public void corruptCacheIsNotSilentlyDiscarded() throws Exception {
         File folder = Files.createTempDirectory("tele2drive-cache-corrupt-test").toFile();
         try {
