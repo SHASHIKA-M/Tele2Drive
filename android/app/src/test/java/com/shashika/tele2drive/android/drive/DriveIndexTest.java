@@ -126,6 +126,28 @@ public final class DriveIndexTest {
         assertNotNull(merged.get("/zero.txt"));
     }
 
+    @Test public void mergeSyncMetadataKeepsNewestChatAndHighestCursor() throws Exception {
+        JSONObject localRoot = new JSONObject(desktopFixture());
+        JSONObject localSync = new JSONObject().put("preserve", true).put("chats", new JSONObject()
+                .put("self", new JSONObject().put("lastId", 50).put("at", 30).put("source", "local")));
+        localRoot.optJSONObject("meta").put("sync", localSync);
+        JSONObject remoteRoot = new JSONObject(DriveIndex.empty().toJsonString());
+        JSONObject remoteSync = new JSONObject().put("preserve", false).put("chats", new JSONObject()
+                .put("self", new JSONObject().put("lastId", 80).put("at", 20).put("source", "remote"))
+                .put("other", new JSONObject().put("lastId", 9).put("at", 1)));
+        remoteRoot.optJSONObject("meta").put("sync", remoteSync);
+
+        DriveIndex merged = DriveIndex.mergeSnapshots(DriveIndex.parse(localRoot.toString()),
+                DriveIndex.parse(remoteRoot.toString()));
+        JSONObject sync = merged.metadata().optJSONObject("sync");
+        assertTrue(sync.optBoolean("preserve"));
+        JSONObject self = sync.optJSONObject("chats").optJSONObject("self");
+        assertEquals("local", self.optString("source"));
+        assertEquals(30, self.optLong("at"));
+        assertEquals(80, self.optLong("lastId"));
+        assertNotNull(sync.optJSONObject("chats").optJSONObject("other"));
+    }
+
     @Test public void explicitRecreationClearsStaleTombstone() throws Exception {
         DriveIndex deleted = DriveIndex.empty().withMainChannelFile("recreated.txt", 12, 4, 100)
                 .moveToRecycleBin("/recreated.txt").index;

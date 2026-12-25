@@ -470,6 +470,7 @@ public final class DriveIndex {
                 if (!result.has(key)) try { result.put(key, local.get(key)); } catch (JSONException ignored) { }
             }
         }
+        mergeSyncMetadata(result, local, remote);
         mergeRecycleBinMetadata(result, local, remote);
         long cursor = Math.max(local == null ? 0 : local.optLong("mainChannelLastId", 0), remote == null ? 0 : remote.optLong("mainChannelLastId", 0));
         try { if (cursor > 0) result.put("mainChannelLastId", cursor); } catch (JSONException ignored) { }
@@ -483,6 +484,58 @@ public final class DriveIndex {
             try { result.put("cifra", DriveItem.copy(localVault)); } catch (JSONException ignored) { }
         return result;
     }
+    private static void mergeSyncMetadata(JSONObject result, JSONObject local, JSONObject remote) {
+        JSONObject localSync = local == null ? null : local.optJSONObject("sync");
+        JSONObject remoteSync = remote == null ? null : remote.optJSONObject("sync");
+        if (localSync == null && remoteSync == null) return;
+        JSONObject sync = DriveItem.copy(remoteSync);
+        if (sync == null) sync = new JSONObject();
+        if (localSync != null) {
+            JSONArray names = localSync.names();
+            if (names != null) for (int i = 0; i < names.length(); i++) {
+                String key = names.optString(i);
+                if (!"chats".equals(key)) try { sync.put(key, localSync.get(key)); } catch (JSONException ignored) { }
+            }
+        }
+
+        JSONObject localChats = localSync == null ? null : localSync.optJSONObject("chats");
+        JSONObject remoteChats = remoteSync == null ? null : remoteSync.optJSONObject("chats");
+        if (localChats != null || remoteChats != null) {
+            Set<String> keys = new LinkedHashSet<>();
+            addObjectKeys(keys, localChats);
+            addObjectKeys(keys, remoteChats);
+            JSONObject chats = new JSONObject();
+            for (String key : keys) {
+                JSONObject localChat = localChats == null ? null : localChats.optJSONObject(key);
+                JSONObject remoteChat = remoteChats == null ? null : remoteChats.optJSONObject(key);
+                JSONObject selected;
+                if (localChat == null) selected = DriveItem.copy(remoteChat);
+                else if (remoteChat == null) selected = DriveItem.copy(localChat);
+                else selected = DriveItem.copy(localChat.optLong("at", 0) >= remoteChat.optLong("at", 0)
+                        ? localChat : remoteChat);
+                if (selected == null) selected = new JSONObject();
+                long lastId = Math.max(localChat == null ? 0 : localChat.optLong("lastId", 0),
+                        remoteChat == null ? 0 : remoteChat.optLong("lastId", 0));
+                try {
+                    selected.put("lastId", lastId);
+                    chats.put(key, selected);
+                } catch (JSONException ignored) { }
+            }
+            try {
+                if (chats.length() > 0) sync.put("chats", chats); else sync.remove("chats");
+            } catch (JSONException ignored) { }
+        }
+        try {
+            if (sync.length() > 0) result.put("sync", sync); else result.remove("sync");
+        } catch (JSONException ignored) { }
+    }
+
+    private static void addObjectKeys(Set<String> keys, JSONObject object) {
+        if (object == null) return;
+        JSONArray names = object.names();
+        if (names != null) for (int i = 0; i < names.length(); i++) keys.add(names.optString(i));
+    }
+
     private static void mergeRecycleBinMetadata(JSONObject result, JSONObject local, JSONObject remote) {
         JSONObject removed = new JSONObject();
         mergeTombstones(removed, remote == null ? null : remote.optJSONObject("recycleBinRemoved"));
