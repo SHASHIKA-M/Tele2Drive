@@ -1,0 +1,96 @@
+# Tele2Drive Android — Production-Ready Roadmap
+
+## Status
+
+The native Android companion has been restored from the pre-removal baseline (`4290169`) so development can resume. This is an **early companion build**, not a production-ready release.
+
+The restored baseline includes TDLib sign-in UI, Android Keystore-backed credential storage, Tele2Drive index parsing, channel discovery, file transfer code, a read-only `DocumentsProvider`, and Windows-compatible encryption fixtures. Device validation, durable transfers, release signing, and several core Android workflows remain incomplete.
+
+No production release should be distributed until the gates below are completed.
+
+## Guiding principles
+
+- Preserve the Windows Tele2Drive format and never make Android the only copy of important data.
+- Keep Telegram API credentials, TDLib database keys, and unlocked file keys out of logs, source control, crash reports, and analytics.
+- Do not use keys from official Telegram clients; follow Telegram's terms and account-safety requirements.
+- Treat the community TDLib Android AAR's provenance, license, and update policy as a release-review item.
+- Validate with a dedicated test Telegram account before using real user data.
+
+## Phase 1 — Establish a safe, reproducible baseline
+
+- [ ] Review the restored code and remove or isolate debug-only behavior.
+- [ ] Pin and audit Android Gradle Plugin, Gradle, JDK, Android SDK, TDLib, Bouncy Castle, and test dependencies.
+- [ ] Review the TDLib AAR source, license, ABI coverage, and upgrade process.
+- [ ] Add dependency verification and reproducible debug/release builds.
+- [ ] Add CI checks for unit tests, lint, debug APK assembly, and artifact upload.
+- [ ] Document local build prerequisites: JDK 17, Android SDK Platform 35, and a compatible Gradle version.
+
+**Exit gate:** a clean checkout builds repeatably in CI without credentials or user data.
+
+## Phase 2 — Verify encryption and desktop interoperability
+
+- [ ] Run the shared Windows/Android crypto fixture in Android unit tests and on-device tests.
+- [ ] Verify scrypt key-vault handling and AES-256-GCM / AES-256-CTR behavior, including Unicode passwords and ranged reads.
+- [ ] Test key rotation, wrong-password handling, corrupted vaults, and interrupted writes.
+- [ ] Verify Android reads Windows-created indexes and Windows reads Android-created updates without metadata loss.
+- [ ] Add failure-injection tests for partial files, invalid indexes, and interrupted downloads.
+
+**Exit gate:** automated interoperability tests pass on CI and on at least one physical Android device.
+
+## Phase 3 — Make Telegram sessions and synchronization reliable
+
+- [ ] Validate phone, login-code, 2FA, and email verification flows on emulator and physical devices.
+- [ ] Persist and restore TDLib sessions securely; handle logout, reauthentication, and expired sessions.
+- [ ] Test channel discovery, pinned/recent index loading, incremental scans, and index rollback protection.
+- [ ] Define conflict resolution for concurrent Windows and Android edits.
+- [ ] Add offline, network-change, rate-limit, and Telegram reconnect handling.
+
+**Exit gate:** sign-in, channel discovery, incremental sync, and reconnect pass repeatable device test scenarios.
+
+## Phase 4 — Build durable file transfers
+
+- [ ] Move transfers to durable foreground/work-managed jobs with progress, pause, resume, cancel, and retry.
+- [ ] Support large files, chunked uploads/downloads, ranged reads, and interrupted-transfer recovery.
+- [ ] Preserve Windows-compatible names, metadata, encryption parts, and index updates.
+- [ ] Add visible error states and a safe recovery path; never silently discard partial data.
+- [ ] Test low storage, low battery, background restrictions, and process death.
+
+**Exit gate:** transfers survive app/background lifecycle events and recover without duplication or data loss.
+
+## Phase 5 — Complete Android file integration and UX
+
+- [ ] Decide and implement the intended `DocumentsProvider` read/write contract.
+- [ ] Add safe editing-in-place, deletion, rename, and file-picker flows where supported.
+- [ ] Improve authentication, drive browser, transfer controls, recovery UI, accessibility, and localization.
+- [ ] Handle storage permissions and Android version-specific behavior explicitly.
+- [ ] Add offline/empty/error/loading states and user-facing data-safety warnings.
+
+**Exit gate:** core file workflows are usable without desktop-only workarounds.
+
+## Phase 6 — Device, security, and release validation
+
+- [ ] Test on a documented emulator and physical-device matrix, including minimum supported Android versions.
+- [ ] Run crypto, sync, transfer, backup, and recovery tests on real devices with a test Telegram account.
+- [ ] Complete security review, dependency audit, crash/privacy review, and release-note documentation.
+- [ ] Add release versioning, signing, reproducible artifacts, and a rollback plan.
+- [ ] Prepare optional Play Store/distribution requirements only after the app is stable.
+
+**Exit gate:** signed release artifacts pass the full device test matrix and have a tested backup/recovery procedure.
+
+## Production-ready definition
+
+Android is production-ready only when all of the following are true:
+
+1. CI and physical-device tests pass for authentication, synchronization, encryption, and transfers.
+2. Windows ↔ Android interoperability is verified without index or file corruption.
+3. Transfers are durable and recoverable after interruption or process death.
+4. Credentials and keys are protected, and no secrets appear in logs or artifacts.
+5. Release builds are signed, versioned, documented, and rollback-ready.
+6. A backup and recovery path exists; Android is never the sole copy of important data.
+
+## Current blockers
+
+- The restored code is an early companion implementation, not a validated production app.
+- Android device/emulator validation is still required.
+- Durable background transfers and several file-management workflows remain incomplete.
+- Release signing, distribution, and production security review have not been completed.

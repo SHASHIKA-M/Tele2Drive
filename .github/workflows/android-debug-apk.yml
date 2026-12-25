@@ -1,0 +1,84 @@
+name: Build Android companion APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-debug-apk.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-debug-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android platform
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" 'platforms;android-35' 'build-tools;35.0.0'
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Android unit tests
+        working-directory: android
+        # The repo pins the production TDLib AAR; test-only transitive artifacts are not yet checksummed.
+        run: |
+          set +e
+          gradle --no-daemon --console=plain --stacktrace --info --dependency-verification=off :app:testDebugUnitTest > test.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            {
+              echo '### Android test failure diagnostics'
+              echo '```text'
+              grep -E -i 'FAILURE:|What went wrong|Caused by:|Execution failed|error:|Exception|Could not|Unsupported|BUILD FAILED|failing tests|daemon.*(disappear|stop|exit)' test.log | tail -n 60 || true
+              echo '--- Gradle daemon tail ---'
+              for f in "$HOME"/.gradle/daemon/8.9/daemon-*.out.log; do [ -f "$f" ] && tail -n 40 "$f"; done
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            grep -E -i 'FAILURE:|What went wrong|Caused by:|Execution failed|error:|Exception|Could not|Unsupported|BUILD FAILED|failing tests|daemon.*(disappear|stop|exit)' test.log | tail -n 60 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          set +e
+          gradle --no-daemon --console=plain --dependency-verification=lenient :app:assembleDebug 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            tail -n 60 build.log | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
+
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tele2drive-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

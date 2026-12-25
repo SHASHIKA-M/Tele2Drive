@@ -1,0 +1,82 @@
+package com.shashika.tele2drive.android.drive;
+
+import org.json.JSONObject;
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+public final class DriveIndexTest {
+    private String desktopFixture() {
+        return "{\"app\":\"xerife-teledisco\",\"version\":1,\"rev\":7,\"savedAt\":99,"
+                + "\"nodes\":[{\"path\":\"/\",\"type\":\"dir\",\"mtime\":1,\"ctime\":1},"
+                + "{\"path\":\"/Folder\",\"type\":\"dir\",\"mtime\":10,\"ctime\":8},"
+                + "{\"path\":\"/Folder/locked.bin\",\"type\":\"file\",\"size\":5,\"mtime\":12,\"ctime\":9,"
+                + "\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\","
+                + "\"customDesktopField\":\"keep\",\"parts\":[{\"msgId\":42,\"size\":5,\"cx\":\"AAECAwQFBgcICQoLDA0ODw==\",\"dono\":true}]}],"
+                + "\"meta\":{\"mainChannelLastId\":50,\"cifra\":{\"v\":1,\"id\":\"abcdef0123456789\",\"sal\":\"AA==\","
+                + "\"iv\":\"AA==\",\"chave\":\"AA==\",\"tag\":\"AA==\",\"at\":4},\"sync\":{\"preserve\":true}}}";
+    }
+
+    @Test public void roundTripsDesktopMetadataEncryptionAndUnknownFields() throws Exception {
+        DriveIndex index = DriveIndex.parse(desktopFixture());
+        DriveItem item = index.get("/folder/LOCKED.bin");
+        assertNotNull(item);
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", item.sha256);
+        assertEquals("AAECAwQFBgcICQoLDA0ODw==", item.parts.get(0).cipherIv);
+        assertTrue(item.parts.get(0).owned);
+        assertNotNull(index.encryptionVault());
+        assertEquals(2, index.allItems().size());
+
+        DriveIndex reread = DriveIndex.parse(index.toJsonString());
+        assertEquals(50, reread.mainChannelLastId);
+        assertEquals("keep", reread.get("/Folder/locked.bin").sourceJson.optString("customDesktopField"));
+        assertEquals("abcdef0123456789", reread.encryptionVault().id);
+        assertTrue(reread.metadata().optJSONObject("sync").optBoolean("preserve"));
+    }
+
+    @Test public void writesEncryptedMainChannelPartWithDesktopFields() throws Exception {
+        DriveIndex index = DriveIndex.empty().withMainChannelFile("report.pdf", 77, 123, 456,
+                "AAECAwQFBgcICQoLDA0ODw==", "b".repeat(64));
+        DriveIndex parsed = DriveIndex.parse(index.toJsonString());
+        DriveItem saved = parsed.byMessageId(77);
+        assertNotNull(saved);
+        assertEquals("/report.pdf", saved.path);
+        assertEquals("AAECAwQFBgcICQoLDA0ODw==", saved.parts.get(0).cipherIv);
+        assertEquals("b".repeat(64), saved.sha256);
+        assertTrue(parsed.mainChannelLastId >= 77);
+        assertTrue(parsed.revision > 0);
+    }
+
+    @Test public void moveToRecycleBinCanRestoreEncryptedFolderAndPartMetadata() throws Exception {
+        DriveIndex index = DriveIndex.parse(desktopFixture());
+        DriveIndex.RecycleResult trashed = index.moveToRecycleBin("/Folder");
+        assertNull(trashed.index.get("/Folder"));
+        assertEquals(1, trashed.index.recycleBin().length());
+        assertTrue(trashed.index.metadata().optJSONObject("tombstones").has("/folder"));
+
+        DriveIndex restored = trashed.index.restoreFromRecycleBin(trashed.id);
+        DriveItem file = restored.get("/Folder/locked.bin");
+        assertNotNull(file);
+        assertEquals("AAECAwQFBgcICQoLDA0ODw==", file.parts.get(0).cipherIv);
+        assertEquals(0, restored.recycleBin().length());
+        assertFalse(restored.metadata().has("tombstones"));
+    }
+
+    @Test public void localSnapshotMergeHonorsRemoteTombstonesAndKeepsNewLocalItems() throws Exception {
+        DriveIndex local = DriveIndex.empty()
+                .withMainChannelFile("local.txt", 11, 3, 200)
+                .withMainChannelFile("deleted.txt", 12, 4, 100);
+        JSONObject remoteJson = new JSONObject(DriveIndex.empty().toJsonString());
+        remoteJson.put("meta", new JSONObject().put("mainChannelLastId", 20)
+                .put("tombstones", new JSONObject().put("/deleted.txt", 150)));
+        DriveIndex remote = DriveIndex.parse(remoteJson.toString());
+        DriveIndex merged = DriveIndex.mergeSnapshots(local, remote);
+        assertNotNull(merged.get("/local.txt"));
+        assertNull(merged.get("/deleted.txt"));
+        assertEquals(20, merged.mainChannelLastId);
+    }
+}
