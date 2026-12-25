@@ -43,11 +43,15 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Collect checksums for new Android test dependencies
+        working-directory: android
+        run: gradle --no-daemon --console=plain --write-verification-metadata sha256 :app:testDebugUnitTest
+
       - name: Run Android unit tests
         working-directory: android
         run: |
           set +e
-          gradle --no-daemon --console=plain --dependency-verification=lenient :app:testDebugUnitTest 2>&1 | tee test.log
+          gradle --no-daemon --console=plain :app:testDebugUnitTest 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             tail -n 100 test.log | while IFS= read -r line; do echo "::error::$line"; done
@@ -65,6 +69,15 @@ jobs:
           fi
           exit "$status"
 
+
+      - name: Upload dependency verification metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-dependency-verification-metadata
+          path: android/gradle/verification-metadata.xml
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
