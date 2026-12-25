@@ -372,7 +372,11 @@ public final class TelegramDriveBackend implements DriveBackend {
                 if (INDEX_FILE_NAME.equals(name) && (best == null || message.id > best.id)) best = message;
             }
             if (best != null) {
-                TdApi.Message latest = pinnedIndex != null && pinnedIndex.id > best.id ? pinnedIndex : best;
+                TdApi.Message latest = best;
+                if (pinnedIndex != null && IndexBackupSelector.isPreferred(
+                        pinnedIndex.id, indexRevision(pinnedIndex), best.id, indexRevision(best))) {
+                    latest = pinnedIndex;
+                }
                 return downloadIndex(session, latest);
             }
             if (oldest == Long.MAX_VALUE || oldest >= fromMessageId && fromMessageId != 0) break;
@@ -508,6 +512,12 @@ public final class TelegramDriveBackend implements DriveBackend {
     private static String documentName(TdApi.MessageContent content) {
         if (content instanceof TdApi.MessageDocument) return ((TdApi.MessageDocument) content).document.fileName;
         return null;
+    }
+
+    private static long indexRevision(TdApi.Message message) {
+        if (!(message.content instanceof TdApi.MessageDocument)) return -1;
+        TdApi.FormattedText caption = ((TdApi.MessageDocument) message.content).caption;
+        return caption == null ? -1 : IndexBackupSelector.revisionFromCaption(caption.text);
     }
 
     private static DriveItem.MediaInfo mediaInfo(TdApi.Message message) {
