@@ -34,7 +34,8 @@ No production release should be distributed until the gates below are completed.
 - [x] Serialize TDLib database-key creation to prevent concurrent key replacement.
 - [x] Enforce pinned dependency checksums in test and build jobs while allowing not-yet-checksummed test-only transitives.
 - [x] Pass CI unit tests, debug APK assembly, Android lint, and artifact upload ([run 51772750904](https://github.com/SHASHIKA-M/Tele2Drive/actions/runs/51772750904)).
-- [ ] Complete checksum metadata for all dependencies and enable strict verification.
+- [x] Complete checksum metadata for all dependencies and enable strict verification.
+- [x] Generated and committed SHA-256 metadata for 163 current artifacts; strict verification passes for unit tests, debug/release assembly, and lint (CI run 51792869980).
 - [ ] Complete physical-device validation.
 
 ## Phase 2 — Verify encryption and desktop interoperability
