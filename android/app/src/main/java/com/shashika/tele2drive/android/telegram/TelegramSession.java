@@ -107,7 +107,7 @@ public final class TelegramSession {
         if (state instanceof TdApi.AuthorizationStateWaitTdlibParameters) {
             configureTdlib();
         } else if (state instanceof TdApi.AuthorizationStateWaitEncryptionKey) {
-            send(new TdApi.CheckDatabaseEncryptionKey(databaseKey));
+            send(new TdApi.CheckDatabaseEncryptionKey());
         } else if (state instanceof TdApi.AuthorizationStateWaitPhoneNumber) {
             report(Step.PHONE, "Enter the phone number for your Telegram account, including country code.");
         } else if (state instanceof TdApi.AuthorizationStateWaitCode) {
@@ -153,8 +153,6 @@ public final class TelegramSession {
         parameters.deviceModel = Build.MODEL == null || Build.MODEL.isEmpty() ? "Android" : Build.MODEL;
         parameters.systemVersion = Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE;
         parameters.applicationVersion = BuildConfig.VERSION_NAME;
-        parameters.enableStorageOptimizer = true;
-        parameters.ignoreFileNames = false;
         send(parameters);
     }
 

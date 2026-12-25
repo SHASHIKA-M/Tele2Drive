@@ -137,7 +137,7 @@ public final class Tele2DriveDocumentsProvider extends DocumentsProvider {
 
     private static void add(MatrixCursor.RowBuilder row, MatrixCursor cursor, String column, Object value) {
         int index = cursor.getColumnIndex(column);
-        if (index >= 0) row.add(index, value);
+        if (index >= 0) row.add(column, value);
     }
 
     private String mimeType(DriveItem item) {

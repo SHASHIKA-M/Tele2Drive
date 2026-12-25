@@ -50,12 +50,22 @@ jobs:
           gradle --no-daemon --console=plain --write-verification-metadata sha256 :app:assembleDebug 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            while IFS= read -r line; do echo "::error::$line"; done < <(tail -n 80 build.log)
-          fi
-          if [ -f gradle/verification-metadata.xml ]; then
-            echo "::notice title=Generated dependency checksums::$(tr '\n' ' ' < gradle/verification-metadata.xml)"
+            grep -B 4 -A 5 -E 'error:|symbol:|location:' build.log | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit "$status"
+
+      - name: Export verification metadata for review
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import base64
+          from pathlib import Path
+          path = Path('android/gradle/verification-metadata.xml')
+          if path.exists():
+              encoded = base64.b64encode(path.read_bytes()).decode('ascii')
+              for index in range(0, len(encoded), 2500):
+                  print(f'::notice title=verification-metadata-{index // 2500:02d}::{encoded[index:index + 2500]}')
+          PY
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

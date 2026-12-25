@@ -98,10 +98,14 @@ public final class TelegramDriveBackend implements DriveBackend {
         try {
             long size = copyUriToFile(resolver, source, staging);
             TdApi.InputMessageDocument content = new TdApi.InputMessageDocument();
-            content.document = new TdApi.InputFileLocal(staging.getAbsolutePath());
+            content.document = new TdApi.InputDocument();
+            content.document.document = new TdApi.InputFileLocal(staging.getAbsolutePath());
+            content.document.thumbnail = null;
+            content.document.disableContentTypeDetection = false;
             content.caption = new TdApi.FormattedText("", new TdApi.TextEntity[0]);
-            content.disableContentTypeDetection = false;
-            TdApi.SendMessage send = new TdApi.SendMessage(mainChannelId, 0, new TdApi.SendMessageOptions(), null, content);
+            TdApi.SendMessage send = new TdApi.SendMessage();
+            send.chatId = mainChannelId;
+            send.inputMessageContent = content;
             TdApi.Message pending = (TdApi.Message) session.request(send);
             TdApi.Message sent = waitForSentMessage(pending);
             long messageId = sent.id;
