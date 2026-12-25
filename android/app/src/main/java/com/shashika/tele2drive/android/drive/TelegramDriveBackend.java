@@ -372,12 +372,20 @@ public final class TelegramDriveBackend implements DriveBackend {
                 if (INDEX_FILE_NAME.equals(name) && (best == null || message.id > best.id)) best = message;
             }
             if (best != null) {
-                TdApi.Message latest = best;
-                if (pinnedIndex != null && IndexBackupSelector.isPreferred(
-                        pinnedIndex.id, indexRevision(pinnedIndex), best.id, indexRevision(best))) {
-                    latest = pinnedIndex;
+                if (pinnedIndex == null || pinnedIndex.id == best.id) return downloadIndex(session, best);
+                long pinnedRevision = indexRevision(pinnedIndex);
+                long recentRevision = indexRevision(best);
+                if (pinnedRevision >= 0 && recentRevision >= 0) {
+                    TdApi.Message latest = IndexBackupSelector.isPreferred(
+                            pinnedIndex.id, pinnedRevision, best.id, recentRevision) ? pinnedIndex : best;
+                    return downloadIndex(session, latest);
                 }
-                return downloadIndex(session, latest);
+                // Legacy backups may not have captions. Compare their parsed revisions instead of
+                // guessing from message order, which could silently roll back a newer index.
+                DriveIndex pinnedData = downloadIndex(session, pinnedIndex);
+                DriveIndex recentData = downloadIndex(session, best);
+                return IndexBackupSelector.isPreferred(pinnedIndex.id, pinnedData.revision,
+                        best.id, recentData.revision) ? pinnedData : recentData;
             }
             if (oldest == Long.MAX_VALUE || oldest >= fromMessageId && fromMessageId != 0) break;
             fromMessageId = oldest;
