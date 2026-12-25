@@ -471,6 +471,7 @@ public final class DriveIndex {
             }
         }
         mergeSyncMetadata(result, local, remote);
+        mergePastasMetadata(result, local, remote);
         mergeRecycleBinMetadata(result, local, remote);
         long cursor = Math.max(local == null ? 0 : local.optLong("mainChannelLastId", 0), remote == null ? 0 : remote.optLong("mainChannelLastId", 0));
         try { if (cursor > 0) result.put("mainChannelLastId", cursor); } catch (JSONException ignored) { }
@@ -534,6 +535,48 @@ public final class DriveIndex {
         if (object == null) return;
         JSONArray names = object.names();
         if (names != null) for (int i = 0; i < names.length(); i++) keys.add(names.optString(i));
+    }
+
+    private static void mergePastasMetadata(JSONObject result, JSONObject local, JSONObject remote) {
+        JSONObject localPastas = local == null ? null : local.optJSONObject("pastas");
+        JSONObject remotePastas = remote == null ? null : remote.optJSONObject("pastas");
+        if (localPastas == null && remotePastas == null) return;
+        Map<String, JSONObject> byChannel = new LinkedHashMap<>();
+        addPastaEntries(byChannel, remotePastas);
+        addPastaEntries(byChannel, localPastas);
+        JSONObject pastas = new JSONObject();
+        for (JSONObject entry : byChannel.values()) {
+            try {
+                String key = normalizePath(entry.optString("path", "")).toLowerCase(Locale.ROOT);
+                pastas.put(key, entry);
+            } catch (IllegalArgumentException ignored) { }
+            catch (JSONException ignored) { }
+        }
+        try {
+            if (pastas.length() > 0) result.put("pastas", pastas); else result.remove("pastas");
+        } catch (JSONException ignored) { }
+    }
+
+    private static void addPastaEntries(Map<String, JSONObject> byChannel, JSONObject source) {
+        if (source == null) return;
+        JSONArray names = source.names();
+        if (names == null) return;
+        for (int i = 0; i < names.length(); i++) {
+            JSONObject entry = source.optJSONObject(names.optString(i));
+            if (entry == null) continue;
+            JSONObject ref = entry.optJSONObject("ref");
+            if (ref == null) continue;
+            String channelId = ref.optString("id", "");
+            if (channelId.isEmpty()) continue;
+            JSONObject old = byChannel.get(channelId);
+            long lastId = Math.max(old == null ? 0 : old.optLong("lastId", 0), entry.optLong("lastId", 0));
+            JSONObject selected = old == null || entry.optLong("at", 0) >= old.optLong("at", 0)
+                    ? DriveItem.copy(entry) : old;
+            try {
+                selected.put("lastId", lastId);
+                byChannel.put(channelId, selected);
+            } catch (JSONException ignored) { }
+        }
     }
 
     private static void mergeRecycleBinMetadata(JSONObject result, JSONObject local, JSONObject remote) {

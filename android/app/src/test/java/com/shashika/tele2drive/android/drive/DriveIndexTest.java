@@ -148,6 +148,35 @@ public final class DriveIndexTest {
         assertNotNull(sync.optJSONObject("chats").optJSONObject("other"));
     }
 
+    @Test public void mergePastasMetadataKeepsChannelStateAndHighestCursor() throws Exception {
+        JSONObject localRoot = new JSONObject(desktopFixture());
+        JSONObject localEntry = new JSONObject().put("path", "/Folder").put("title", "Local")
+                .put("ref", new JSONObject().put("type", "channel").put("id", "123").put("hash", "local"))
+                .put("lastId", 50).put("at", 30).put("source", "local");
+        localRoot.optJSONObject("meta").put("pastas", new JSONObject().put("/Folder", localEntry));
+        JSONObject remoteRoot = new JSONObject(DriveIndex.empty().toJsonString());
+        JSONObject remoteEntry = new JSONObject().put("path", "/RemoteFolder").put("title", "Remote")
+                .put("ref", new JSONObject().put("type", "channel").put("id", "123").put("hash", "remote"))
+                .put("lastId", 80).put("at", 20).put("source", "remote");
+        JSONObject otherEntry = new JSONObject().put("path", "/Other").put("title", "Other")
+                .put("ref", new JSONObject().put("type", "channel").put("id", "456"))
+                .put("lastId", 9).put("at", 1);
+        remoteRoot.optJSONObject("meta").put("pastas", new JSONObject()
+                .put("/RemoteFolder", remoteEntry).put("/Other", otherEntry));
+
+        DriveIndex merged = DriveIndex.mergeSnapshots(DriveIndex.parse(localRoot.toString()),
+                DriveIndex.parse(remoteRoot.toString()));
+        JSONObject pastas = merged.metadata().optJSONObject("pastas");
+        assertEquals(2, pastas.length());
+        JSONObject folder = pastas.optJSONObject("/folder");
+        assertNotNull(folder);
+        assertEquals("local", folder.optString("source"));
+        assertEquals("/Folder", folder.optString("path"));
+        assertEquals(30, folder.optLong("at"));
+        assertEquals(80, folder.optLong("lastId"));
+        assertNotNull(pastas.optJSONObject("/other"));
+    }
+
     @Test public void explicitRecreationClearsStaleTombstone() throws Exception {
         DriveIndex deleted = DriveIndex.empty().withMainChannelFile("recreated.txt", 12, 4, 100)
                 .moveToRecycleBin("/recreated.txt").index;
