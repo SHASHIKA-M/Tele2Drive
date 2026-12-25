@@ -59,7 +59,7 @@ No production release should be distributed until the gates below are completed.
 
 - [x] Fixed snapshot merges so local and remote tombstones prevent resurrection and newer recreations clear stale tombstones.
 - [x] Added regression tests for both tombstone directions and zero-timestamp items; CI run 51773745706 passed unit tests, lint, debug APK assembly, and artifact upload.
-- [x] Made bounded backfill cursor loss-safe: incomplete passes leave the cursor unchanged and only newly indexed files consume the per-pass budget. CI run 51774510933 passed unit tests, lint, debug APK assembly, and artifact upload.
+- [x] Made bounded backfill cursor loss-safe, including per-file imports and uploads while a scan is incomplete; only a complete scan advances the cursor. CI run 51775891185 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [ ] Validate large-channel backfill and cursor behavior on an emulator or physical device.
 - [ ] Validate phone, login-code, 2FA, and email verification flows on emulator and physical devices.
 - [x] Made TDLib database-key creation synchronized and durable before client startup; CI run 51775015399 passed unit tests, lint, debug APK assembly, and artifact upload.
