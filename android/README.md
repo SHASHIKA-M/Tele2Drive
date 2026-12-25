@@ -22,12 +22,15 @@ This is a separate native Android app; it does not package the Windows Electron 
 
 The app pins `io.github.tdlib-android:core:0.1.6` (TDLib JNI for four Android ABIs). This is a community-packaged Android binary distribution of official TDLib, not an official Telegram APK. Its AAR SHA-256 is pinned in `gradle/verification-metadata.xml`; review its upstream provenance and license before public distribution.
 
+All current Gradle artifacts are pinned by SHA-256 in that file. CI uses `--dependency-verification=strict` for unit tests, debug and unsigned-release APK assembly, and lint. The `Generate Android dependency verification metadata` workflow regenerates the metadata for those configurations and uploads it as an artifact; review any regenerated metadata before committing it. Release assembly is only an unsigned build check, not a signed release.
+
 Open this `android/` directory in Android Studio, sync Gradle, then run the `app` configuration on an emulator/device. Or, with Gradle installed:
 
 ```sh
-gradle :app:testDebugUnitTest
-gradle :app:lintDebug
-gradle :app:assembleDebug
+gradle --dependency-verification=strict :app:testDebugUnitTest
+gradle --dependency-verification=strict :app:lintDebug
+gradle --dependency-verification=strict :app:assembleDebug
+gradle --dependency-verification=strict :app:assembleRelease
 ```
 
 The debug APK is produced at `app/build/outputs/apk/debug/app-debug.apk`. The repository workflow `.github/workflows/android-debug-apk.yml` runs unit tests and lint, builds the APK, and uploads a 14-day debug artifact when Android project changes are pushed. This sandbox currently has no Java/JDK, Gradle, or Android SDK, so local APK builds and emulator tests require a configured Android development environment or CI.
