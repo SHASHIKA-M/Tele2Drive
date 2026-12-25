@@ -497,7 +497,7 @@ function render(s) {
   const mi = s.miniaturas;
   $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off. Windows can still create thumbnails on demand.' : mi.pausadoPorPerfil ? 'Paused by Low RAM & CPU profile; Windows can still create thumbnails on demand.' : mi.pausadoPorRecursos ? 'Paused while measured system resource pressure is high; it resumes when pressure eases.' : !s.mounted ? 'Available when the drive is mounted.'
     : mi.rodando ? 'Preparing thumbnails from the folder you opened…' : 'Idle; only opened folders are prepared, in small batches.';
-  $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${s.previas.arquivos.toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
+  $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${(s.previas.arquivos || 0).toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderCifra(s.cifra);
   renderChave(s.apiKey);
@@ -521,7 +521,13 @@ function render(s) {
         cancel.onclick = async (e) => { if (await chamar(e.currentTarget, 'cancelUpload', a.id)) toast('Upload cancelled.'); };
         el.appendChild(cancel);
       }
-      el.appendChild(Object.assign(document.createElement('div'), { className: 'barra', innerHTML: `<i style="width:${pct.toFixed(1)}%"></i>` }));
+      // CSP (style-src 'self') blocks inline style attributes, so the width goes through the CSSOM.
+      const barra = document.createElement('div');
+      barra.className = 'barra';
+      const preenchido = document.createElement('i');
+      preenchido.style.width = `${pct.toFixed(1)}%`;
+      barra.appendChild(preenchido);
+      el.appendChild(barra);
       at.appendChild(el);
     }
   }
@@ -960,6 +966,7 @@ function renderRota(c) {
   const chip = $('rotaConexao');
   if (chip) {
     chip.classList.toggle('oculto', !ativa);
+    chip.classList.toggle('ativa', ativa);
     chip.textContent = ativa ? c.label : '';
   }
   const st = $('rotaStatus');

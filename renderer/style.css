@@ -107,7 +107,7 @@ button:disabled { opacity: .5; cursor: wait; }
 .disco.montado .disco-info .sub { color: var(--verde); }
 .disco.montado .disco-info .sub::before { content: ""; width: 8px; height: 8px; display: inline-block; border-radius: 50%; background: var(--verde); box-shadow: 0 0 10px #54dfa077; }
 .barra { height: 8px; background: #081321; border: 1px solid #263b55; border-radius: 99px; overflow: hidden; }
-.barra i { display: block; height: 100%; background: linear-gradient(90deg, var(--azul), #8a85ff 55%, var(--violeta)); background-size: 180% 100%; border-radius: inherit; animation: progress-sheen 6s ease-in-out infinite; }
+.barra i { display: block; width: 2%; height: 100%; background: linear-gradient(90deg, var(--azul), #8a85ff 55%, var(--violeta)); background-size: 180% 100%; border-radius: inherit; animation: progress-sheen 6s ease-in-out infinite; }
 .disco.montado .barra i { background: linear-gradient(90deg, var(--azul), #8a85ff 78%, var(--violeta)); background-size: 180% 100%; }
 .disco-info small { color: var(--suave); }
 .disco-acoes { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -414,7 +414,9 @@ body.light .nav.ativo { background: linear-gradient(135deg, rgba(40, 174, 224, .
 }
 
 /* ---------- connection route (proxy) ---------- */
-.rota-conexao { display: inline-flex; align-items: center; gap: 6px; color: var(--suave); font-size: 11px; }
+.rota-conexao { display: inline-flex; align-items: center; gap: 6px; color: var(--suave); font-size: 11px;
+  padding: 2px 9px 2px 7px; margin: 2px 0 6px; border-radius: 999px; border: 1px solid #ffffff14; background: #ffffff08; }
+.rota-conexao.oculto { display: none; }
 .rota-conexao::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--azul); box-shadow: 0 0 8px #35bdf577; }
 .rota-conexao.ativa { color: var(--amarelo); }
 .rota-conexao.ativa::before { background: var(--amarelo); box-shadow: 0 0 8px #f5c96a88; }
@@ -424,6 +426,7 @@ code { background: #ffffff10; border: 1px solid #ffffff18; border-radius: 5px; p
 
 .dlg { width: min(560px, calc(100vw - 32px)); border: 1px solid #2a3e59; border-radius: 18px; padding: 22px; color: var(--texto);
   background: linear-gradient(145deg, #14243a, #101d30); box-shadow: 0 30px 80px #02081288, inset 0 1px #ffffff0d; display: flex; flex-direction: column; gap: 12px; }
+.dlg:not([open]) { display: none; }
 .dlg::backdrop { background: #04091199; backdrop-filter: blur(4px); }
 .dlg h2 { margin: 0; font-size: 18px; }
 .dlg label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--suave); }

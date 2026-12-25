@@ -7,6 +7,8 @@
 - Added an optional app lock: a 4–6 digit PIN (scrypt hash + constant-time check, in-memory wrong-PIN throttle that survives a restart only as a wait, not as a stored counter), idle auto-lock from 1 to 30 minutes via OS idle time, lock on Windows lock/suspend, and an option to unmount the drive while locked. While locked, every other IPC channel is refused and the state snapshot is redacted; the tray hides account names and drive letters.
 - Replaced the substring-only drive search with ranked fuzzy search (exact/token/prefix/substring scoring plus a trigram fallback for typos), strict folder-name matching, inline filters (`ext:`, `type:`, `size>`, `size<`, `after:`, `before:`) and Drive-tab filters for kind, size and last change. Results are capped at 200 and report the total number of matches.
 - Added `test/test-proxy.js`, `test/test-app-lock.js` and `test/test-busca-fuzzy.js`, and extended `build/check-wiring.js` with proxy, app-lock and search wiring checks.
+- Fixed three interface defects found while capturing the 0.16.0 screenshots: the Connection-route dialog stayed visible over every tab and swallowed clicks (its `display: flex` overrode the browser's `dialog:not([open])` hiding), transfer progress bars rendered empty because the CSP blocks inline `style` attributes (the width is now set through the CSSOM), and the route chip on the Drive dashboard never got its "in use" highlight. The Options preview-cache line also no longer throws when a state snapshot has no `previas` count.
+- Added rendered 0.16.0 interface screenshots with captions in `docs/ui/`.
 
 ## 0.15.0 beta
 
