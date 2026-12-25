@@ -61,21 +61,25 @@ public final class TelegramDriveBackend implements DriveBackend {
     private final Map<String, Long> chatIdsByRef;
     private volatile DriveIndex driveIndex;
     private volatile byte[] fileKey;
+    private final boolean mainChannelBackfillComplete;
 
-    private TelegramDriveBackend(Context context, TelegramSession session, long mainChannelId, Map<String, Long> chatIdsByRef, DriveIndex driveIndex) {
+    private TelegramDriveBackend(Context context, TelegramSession session, long mainChannelId, Map<String, Long> chatIdsByRef,
+                                 DriveIndex driveIndex, boolean mainChannelBackfillComplete) {
         this.appContext = context.getApplicationContext();
         this.session = session;
         this.mainChannelId = mainChannelId;
         this.chatIdsByRef = Collections.unmodifiableMap(new HashMap<>(chatIdsByRef));
         this.driveIndex = driveIndex;
+        this.mainChannelBackfillComplete = mainChannelBackfillComplete;
         loadSavedFileKey();
     }
 
     public static TelegramDriveBackend discover(Context context, TelegramSession session) throws Exception {
         Discovery discovery = findMainChannel(session);
         DriveIndex index = readLatestIndex(session, discovery.channelId);
-        index = importChannelMessagesAfterCursor(session, discovery.channelId, index);
-        return new TelegramDriveBackend(context, session, discovery.channelId, discovery.chatIdsByRef, index);
+        BackfillResult backfill = importChannelMessagesAfterCursor(session, discovery.channelId, index);
+        return new TelegramDriveBackend(context, session, discovery.channelId, discovery.chatIdsByRef,
+                backfill.index, backfill.scanComplete);
     }
 
     @Override public DriveIndex index() { return driveIndex; }
@@ -257,7 +261,9 @@ public final class TelegramDriveBackend implements DriveBackend {
             TdApi.Message sent = waitForSentMessage(pending, listener);
             long messageId = sent.id;
             long modified = Math.max(0, sent.date) * 1000L;
-            DriveIndex updated = driveIndex.withMainChannelFile(displayName, messageId, size, modified, cipherIv, sha256);
+            // An upload must not move the cursor past messages left by an incomplete backfill.
+            DriveIndex updated = driveIndex.withMainChannelFile(displayName, messageId, size, modified,
+                    cipherIv, sha256, mainChannelBackfillComplete);
             driveIndex = updated;
             progress(listener, "Saving your drive index…", 94);
             publishIndexBackup();
@@ -385,12 +391,12 @@ public final class TelegramDriveBackend implements DriveBackend {
         return DriveIndex.parse(readUtf8Bounded(new File(downloaded.local.path), 64 * 1024 * 1024));
     }
 
-    private static DriveIndex importChannelMessagesAfterCursor(TelegramSession session, long chatId, DriveIndex base) throws Exception {
+    private static BackfillResult importChannelMessagesAfterCursor(TelegramSession session, long chatId, DriveIndex base) throws Exception {
         TdApi.Messages latestPage = (TdApi.Messages) session.request(new TdApi.GetChatHistory(chatId, 0, 0, 1, false));
-        if (latestPage.messages.length == 0) return base;
+        if (latestPage.messages.length == 0) return new BackfillResult(base, true);
         long checkpoint = latestPage.messages[0].id;
         long cursor = base.mainChannelLastId;
-        if (checkpoint <= cursor) return base;
+        if (checkpoint <= cursor) return new BackfillResult(base, true);
 
         DriveIndex result = base;
         long fromMessageId = 0;
@@ -409,7 +415,9 @@ public final class TelegramDriveBackend implements DriveBackend {
                 DriveItem.MediaInfo media = mediaInfo(message);
                 if (media == null || INDEX_FILE_NAME.equals(media.name)) continue;
                 int previousSize = result.size();
-                DriveIndex updated = result.withMainChannelFile(media.name, message.id, media.size, Math.max(0, message.date) * 1000L);
+                // Do not let per-file imports advance the cursor before the scan is complete.
+                DriveIndex updated = result.withMainChannelFile(media.name, message.id, media.size,
+                        Math.max(0, message.date) * 1000L, null, null, false);
                 result = updated;
                 if (updated.size() > previousSize) newFiles++;
             }
@@ -421,7 +429,17 @@ public final class TelegramDriveBackend implements DriveBackend {
         }
         // A truncated pass leaves the cursor unchanged. Already indexed files and text-only
         // messages do not consume the next pass's new-file budget, so backfill can make progress.
-        return result.advanceMainChannelCursorAfterScan(checkpoint, scanComplete);
+        DriveIndex updated = result.advanceMainChannelCursorAfterScan(checkpoint, scanComplete);
+        return new BackfillResult(updated, scanComplete);
+    }
+
+    private static final class BackfillResult {
+        final DriveIndex index;
+        final boolean scanComplete;
+        BackfillResult(DriveIndex index, boolean scanComplete) {
+            this.index = index;
+            this.scanComplete = scanComplete;
+        }
     }
 
     private TdApi.Message waitForSentMessage(TdApi.Message initial) throws Exception {

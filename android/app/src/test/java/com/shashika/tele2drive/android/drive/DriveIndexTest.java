@@ -115,11 +115,20 @@ public final class DriveIndexTest {
         assertNotNull(merged.get("/zero.txt"));
     }
 
-    @Test public void incompleteBackfillDoesNotAdvanceCursor() throws Exception {
+    @Test public void incompleteBackfillAndPendingUploadDoNotAdvanceCursor() throws Exception {
         DriveIndex base = DriveIndex.empty().advanceMainChannelCursor(10);
-        DriveIndex incomplete = base.advanceMainChannelCursorAfterScan(20, false);
+        DriveIndex scanned = base.withMainChannelFile("backfill.txt", 20, 1, 100, null, null, false);
+        assertNotNull(scanned.get("/backfill.txt"));
+        assertEquals(10, scanned.mainChannelLastId, "per-file imports must not move the cursor");
+
+        DriveIndex incomplete = scanned.advanceMainChannelCursorAfterScan(30, false);
         assertEquals(10, incomplete.mainChannelLastId);
-        DriveIndex complete = base.advanceMainChannelCursorAfterScan(20, true);
-        assertEquals(20, complete.mainChannelLastId);
+        DriveIndex pendingUpload = incomplete.withMainChannelFile("upload.txt", 40, 1, 200, null, null, false);
+        assertEquals(10, pendingUpload.mainChannelLastId, "an upload must not skip unscanned messages");
+
+        DriveIndex complete = scanned.advanceMainChannelCursorAfterScan(30, true);
+        assertEquals(30, complete.mainChannelLastId);
+        DriveIndex uploaded = complete.withMainChannelFile("upload.txt", 40, 1, 200, null, null, true);
+        assertEquals(40, uploaded.mainChannelLastId, "a completed backfill allows normal upload checkpoints");
     }
 }

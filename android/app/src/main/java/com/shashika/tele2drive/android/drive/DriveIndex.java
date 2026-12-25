@@ -243,6 +243,12 @@ public final class DriveIndex {
         return withMainChannelFile(fileName, messageId, size, modifiedAt, cipherIv, null);
     }
     public DriveIndex withMainChannelFile(String fileName, long messageId, long size, long modifiedAt, String cipherIv, String sha256) {
+        return withMainChannelFile(fileName, messageId, size, modifiedAt, cipherIv, sha256, true);
+    }
+
+    /** Adds a main-channel file without moving the high-water cursor during an incomplete backfill. */
+    DriveIndex withMainChannelFile(String fileName, long messageId, long size, long modifiedAt,
+                                   String cipherIv, String sha256, boolean advanceCursor) {
         String safe = safeFileName(fileName, messageId);
         String candidate = "/" + safe;
         String key = candidate.toLowerCase(Locale.ROOT);
@@ -265,7 +271,8 @@ public final class DriveIndex {
             DriveItem item = new DriveItem(candidate, candidate.substring(1), false, size, modifiedAt, modifiedAt, validHash, parts, node);
             Map<String, DriveItem> copy = new LinkedHashMap<>(byPath);
             copy.put(key, item);
-            return copyWith(copy, metadata(), Math.max(mainChannelLastId, messageId), revision + 1);
+            long cursor = advanceCursor ? Math.max(mainChannelLastId, messageId) : mainChannelLastId;
+            return copyWith(copy, metadata(), cursor, revision + 1);
         } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
     }
 
