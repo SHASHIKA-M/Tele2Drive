@@ -156,6 +156,10 @@ Encrypted files cannot be recovered by anyone. That is why it is optional and of
 
 It ships with the installer. Without it the app falls back to the native Windows mode, limited to 50 MB per file.
 
+## Android companion (starter)
+
+A separate native Android project is in [`android/`](android/). Early source now includes TDLib sign-in, Android Keystore-encrypted settings, main-channel discovery/index loading, Telegram file transfers, and a read-only DocumentsUI provider bridge. It has not yet been compiled or tested on a device; see [`android/README.md`](android/README.md) for current limitations and build instructions. Android cannot mount a Windows-style drive letter, so Android file access uses the system file picker.
+
 ## Build from source
 
 Requires **Node.js 20+** and Windows.
