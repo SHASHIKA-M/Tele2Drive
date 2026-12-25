@@ -473,6 +473,7 @@ ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
 ipcMain.handle('pauseUploads', wrap(() => engine.pauseUploads()));
 ipcMain.handle('resumeUploads', wrap(() => engine.resumeUploads()));
 ipcMain.handle('cancelUpload', wrap((id) => engine.cancelUpload(id)));
+ipcMain.handle('reviewUpload', wrap((id) => engine.reviewUpload(id)));
 ipcMain.handle('searchFiles', wrap((o) => engine.searchFiles(o)));
 ipcMain.handle('setFavorite', wrap((p, favorite) => engine.setFavorite(p, favorite)));
 ipcMain.handle('openDriveFile', wrap((p) => shell.openPath(engine.driveFilePath(p))));
@@ -568,7 +569,7 @@ ipcMain.handle('exportDiagnostics', wrap(async () => {
   // Deliberately exclude account identifiers, API credentials, session tokens, file paths, and log lines.
   delete d.recentLog;
   if (d.health) delete d.health.lastTelegramError;
-  if (d.operationJournal) delete d.operationJournal.recent;
+  if (d.operationJournal) { delete d.operationJournal.recent; delete d.operationJournal.recovery; }
   if (d.performance && d.performance.webdav && Array.isArray(d.performance.webdav.files)) {
     d.performance.webdav.files = d.performance.webdav.files.map(({ path: _path, ...safeFile }) => safeFile);
   }

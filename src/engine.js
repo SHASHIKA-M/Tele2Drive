@@ -885,6 +885,16 @@ class Engine {
   pauseUploads() { if (!this.server) throw new Error('Sign in and mount the drive first.'); return this.server.pauseUploads(); }
   resumeUploads() { if (!this.server) throw new Error('Sign in and mount the drive first.'); return this.server.resumeUploads(); }
   cancelUpload(id) { if (!this.server || !this.server.cancelUpload(id)) throw new Error('That upload is no longer active.'); return true; }
+  reviewUpload(id) {
+    const operationId = String(id || '').trim();
+    if (!operationId) throw new Error('Choose an upload recovery entry.');
+    if (!this.operationJournal.markReviewed(operationId)) throw new Error('That upload is not waiting for recovery review.');
+    // This records only the user's manual acknowledgement. It never changes
+    // Telegram messages, the drive index, or the upload retry state.
+    this.log('Telegram upload recovery review acknowledged.');
+    this._emit();
+    return true;
+  }
 
   diagnostics() {
     const files = [...this.index.nodes.values()].filter((n) => n.type === 'file');

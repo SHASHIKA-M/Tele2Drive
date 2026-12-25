@@ -226,6 +226,7 @@ details summary { cursor: pointer; color: var(--azul); font-size: 13px; margin-b
 .file-result .file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-result small { color: var(--suave); }
 .file-result button { padding: 5px 10px; font-size: 12px; }
+.recovery-review-row { grid-template-columns: minmax(100px, 1fr) auto auto; }
 .filter-categories { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; margin: 10px 0; }
 .sync-filters { color: var(--suave); }
 body.light { --fundo:#f3f6fa; --painel:#ffffff; --painel2:#e8eef5; --borda:#d1dbe5; --texto:#17212b; --suave:#536a7e; --azul:#087db5; --azul-claro:#2aabee; --violeta:#7662d8; --verde:#168341; --rosa:#c5294c; --amarelo:#8a5b00; background:radial-gradient(ellipse at 18% -18%,#d9ecfa,transparent 42%),radial-gradient(ellipse at 92% 0%,#e7e1f8,transparent 34%),var(--fundo); }

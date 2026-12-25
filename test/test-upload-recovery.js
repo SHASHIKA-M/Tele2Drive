@@ -246,9 +246,19 @@ async function closeEngine(engine) {
       assert.strictEqual(await requestPut(engine.server.port, 'engine-commit.bin', Buffer.alloc(4), engine.token), 500);
       assert.strictEqual(engineDeletes, 0, 'post-send index failure does not clean up remote parts');
       assert.strictEqual(engine.operationJournal.summary().counts.RequiresUserAction, 2);
+      assert.strictEqual(engine.operationJournal.summary().recovery.length, 2, 'review panel can access every retained pending entry');
       const persistedAfterCommit = new OperationJournal(path.join(engineDir, 'operations-journal.json'));
       assert.strictEqual(persistedAfterCommit.summary().counts.RequiresUserAction, 2, 'Engine persists recovery after index-commit failure');
       assert.strictEqual(persistedAfterCommit.summary().recent.at(-1).reason, 'Telegram upload may have completed; verify the channel before retrying.');
+      const recoveryId = engine.operationJournal.summary().recent.find((entry) => entry.state === 'RequiresUserAction')?.id;
+      assert.ok(recoveryId);
+      assert.strictEqual(engine.reviewUpload(recoveryId), true, 'Engine records only the manual review acknowledgement');
+      assert.strictEqual(engine.operationJournal.summary().counts.Reviewed, 1);
+      assert.strictEqual(engine.operationJournal.summary().counts.RequiresUserAction, 1);
+      assert.strictEqual(engine.operationJournal.summary().recovery.length, 1);
+      const reviewedPersisted = new OperationJournal(path.join(engineDir, 'operations-journal.json'));
+      assert.strictEqual(reviewedPersisted.summary().counts.Reviewed, 1, 'manual review survives restart without replay or deletion');
+      assert.strictEqual(engineDeletes, 0);
     } finally {
       await closeEngine(engine);
     }

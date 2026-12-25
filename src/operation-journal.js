@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const RECOVERY_REASON = 'Interrupted by application shutdown; remote outcome requires verification.';
 
 // Local, account-scoped evidence journal. Interrupted Telegram writes are never replayed automatically.
+// Reviewed is a manual acknowledgement only, never a claim of remote upload success.
 class OperationJournal {
   constructor(file, { limit = 500, now = Date.now } = {}) {
     this.file = file;
@@ -102,14 +103,39 @@ class OperationJournal {
     }
     return true;
   }
+  markReviewed(id) {
+    if (this.loadError) throw new Error(this.loadError);
+    const op = this.operations.findLast ? this.operations.findLast((x) => x.id === String(id)) : [...this.operations].reverse().find((x) => x.id === String(id));
+    if (!op) return false;
+    if (op.state === 'Reviewed') return true;
+    if (op.state !== 'RequiresUserAction') return false;
+    const previousState = op.state;
+    const previousUpdatedAt = op.updatedAt;
+    const previousReviewedAt = op.reviewedAt;
+    const reviewedAt = this.now();
+    op.state = 'Reviewed'; op.reviewedAt = reviewedAt; op.updatedAt = reviewedAt;
+    try { this._save(); }
+    catch (e) {
+      op.state = previousState; op.updatedAt = previousUpdatedAt;
+      if (previousReviewedAt === undefined) delete op.reviewedAt;
+      else op.reviewedAt = previousReviewedAt;
+      throw e;
+    }
+    return true;
+  }
   summary() {
     const counts = {}; for (const op of this.operations) counts[op.state] = (counts[op.state] || 0) + 1;
+    const present = ({ id, type, name, size, state, createdAt, updatedAt, reviewedAt, reason }) => ({
+      id, type, name, size, state, createdAt, updatedAt,
+      ...(reviewedAt !== undefined ? { reviewedAt } : {}), ...(reason ? { reason } : {}),
+    });
+    const recovery = this.operations.filter((op) => op.state === 'RequiresUserAction').map(present);
     let warning = this.loadError;
-    if (!warning) {
-      const recoveryRequired = this.operations.filter((op) => op.state === 'RequiresUserAction').length;
-      if (recoveryRequired) warning = `${recoveryRequired} upload${recoveryRequired === 1 ? '' : 's'} ${recoveryRequired === 1 ? 'requires' : 'require'} verification in Telegram before retrying.`;
+    if (!warning && recovery.length) {
+      const recoveryRequired = recovery.length;
+      warning = `${recoveryRequired} upload${recoveryRequired === 1 ? '' : 's'} ${recoveryRequired === 1 ? 'requires' : 'require'} verification in Telegram before retrying.`;
     }
-    return { count: this.operations.length, counts, available: !this.loadError, warning, recent: this.operations.slice(-20).map(({ id, type, name, size, state, createdAt, updatedAt, reason }) => ({ id, type, name, size, state, createdAt, updatedAt, ...(reason ? { reason } : {}) })) };
+    return { count: this.operations.length, counts, available: !this.loadError, warning, recent: this.operations.slice(-20).map(present), recovery };
   }
 }
 module.exports = { OperationJournal };

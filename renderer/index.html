@@ -345,6 +345,12 @@
   <section id="telaRegistro" class="tela oculto">
     <h1>Diagnostics &amp; recovery</h1>
     <div class="cartao">
+      <h2>Upload recovery review</h2>
+      <p class="dica">For an interrupted or uncertain upload, inspect the Tele2Drive channel and any folder channels in Telegram. Do not retry until you have checked for complete and partial copies. <b>Mark reviewed</b> records only your acknowledgement; it does not delete, replay, complete, or repair the upload or drive index.</p>
+      <p id="recoveryReviewStatus" class="sync-status"></p>
+      <div id="recoveryReviewList" class="file-results"></div>
+    </div>
+    <div class="cartao">
       <h2>System health</h2>
       <p class="dica">The diagnostics export excludes Telegram credentials, session data, and log contents.</p>
       <pre id="diagnostics" class="diagnostics"></pre>

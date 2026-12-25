@@ -144,6 +144,59 @@ function renderPerformanceAnalytics(s) {
   $('performanceActivitySummary').textContent = `Telegram data measured: ${fmt(t.remoteBytes || 0)} fetched (all account readers, including prefetch) / ${fmt(request.write?.totalBytes || 0)} uploaded · observed requests: ${request.read?.active || 0} active WebDAV reads / ${t.active || 0} Telegram chunk reads (${t.queued || 0} queued) · ${request.write?.active || 0} active PUTs (${w.queuedUploads || 0} queued) · HTTP read latency ${request.read?.averageLatencyMs == null ? 'n/a' : `${Math.round(request.read.averageLatencyMs)} ms avg`} / write ${request.write?.averageLatencyMs == null ? 'n/a' : `${Math.round(request.write.averageLatencyMs)} ms avg`} · Telegram chunk latency ${t.remoteReadLatencyMs == null ? 'n/a' : `${Math.round(t.remoteReadLatencyMs)} ms avg (${t.remoteReadLatencySamples} samples)`} · read size ${fmt(request.read?.averageBytes || 0)} avg · access pattern ${request.read?.sequential || 0} sequential / ${request.read?.random || 0} random · RAM cache ${fmt(t.bytes || 0)} (evicted ${fmt(t.ramEvictedBytes || 0)}) · preview-cache evictions ${rc?.evictions || 0} (${fmt(rc?.evictedBytes || 0)}) · prefetch ${t.prefetch?.active || 0} active / ${t.prefetch?.queued || 0} queued · ${t.prefetch?.completed || 0} done / ${t.prefetch?.failed || 0} failed / ${t.prefetch?.cancelled || 0} cancelled; efficiency ${((t.prefetchEfficiency || 0) * 100).toFixed(1)}% · archive jobs ${account.at(-1)?.archiveJobs || 0} · sync ${account.at(-1)?.syncActive ? 'active' : 'idle'} · resource policy ${policy.profile || 'balanced'} / ${policy.pressure || 'normal'} · OS file handles not exposed by this WebDAV API.`;
 }
 
+function renderRecoveryReview(journal) {
+  const list = $('recoveryReviewList');
+  const status = $('recoveryReviewStatus');
+  if (!list || !status) return;
+  const pending = journal?.available === false ? [] : (Array.isArray(journal?.recovery)
+    ? journal.recovery
+    : (journal?.recent || []).filter((op) => op.state === 'RequiresUserAction'));
+  const pendingCount = Math.max(pending.length, journal?.counts?.RequiresUserAction || 0);
+  const signature = JSON.stringify({ available: journal?.available !== false, pending });
+  if (list.dataset.signature !== signature) {
+    list.dataset.signature = signature;
+    list.replaceChildren();
+    if (!pending.length) {
+      const empty = document.createElement('p');
+      empty.className = 'vazio';
+      empty.textContent = journal?.available === false
+        ? 'Recovery entries are unavailable until the journal is reviewed.'
+        : pendingCount ? 'Pending recovery entries are outside the latest journal page.'
+          : 'No uploads are waiting for recovery review.';
+      list.appendChild(empty);
+    } else {
+      for (const op of pending) {
+        const row = document.createElement('div');
+        row.className = 'file-result recovery-review-row';
+        const name = document.createElement('span');
+        name.className = 'file-path';
+        name.textContent = op.name || 'Unnamed upload';
+        const meta = document.createElement('small');
+        const size = Number.isFinite(op.size) ? fmt(op.size) : 'size unknown';
+        const at = op.updatedAt || op.createdAt;
+        meta.textContent = `${size} · ${at ? quando(at) : 'time unknown'}`;
+        const review = document.createElement('button');
+        review.className = 'sec';
+        review.textContent = 'Mark reviewed';
+        review.onclick = async () => {
+          if (!confirm(`Have you checked Telegram for ${op.name || 'this upload'}? Marking it reviewed records only your acknowledgement; it does not delete, replay, complete, or change the drive index.`)) return;
+          if (await chamar(review, 'reviewUpload', op.id)) {
+            toast('Recovery review recorded. No Telegram or index changes were made.');
+            await recarregarEstado();
+          }
+        };
+        row.append(name, meta, review);
+        list.appendChild(row);
+      }
+    }
+  }
+  if (journal?.available === false) status.textContent = journal.warning || 'Recovery journal unavailable; review required.';
+  else if (pendingCount) {
+    const pageNote = pending.length < pendingCount ? ' Some pending entries are outside the latest journal page.' : '';
+    status.textContent = `${pendingCount} upload${pendingCount === 1 ? '' : 's'} waiting for manual Telegram review.${pageNote}`;
+  } else status.textContent = 'No uploads are waiting for recovery review.';
+}
+
 function renderRecovery(s) {
   renderPerformanceAnalytics(s);
   const d = s.diagnostics || {};
@@ -173,6 +226,7 @@ function renderRecovery(s) {
     `Persistent upload journal: ${d.operationJournal?.available === false ? `unavailable — ${d.operationJournal.warning || 'review required'}` : `${d.operationJournal?.count || 0} retained operation(s) · ${Object.entries(d.operationJournal?.counts || {}).map(([state, count]) => `${state} ${count}`).join(' · ') || 'no entries'}`} · interrupted or uncertain writes require manual verification in Telegram; never replayed automatically.`,
   ];
   $('diagnostics').textContent = lines.join('\n');
+  renderRecoveryReview(d.operationJournal);
   const check = s.integrityCheck;
   $('btVerifyIntegrity').disabled = !!check && !check.finishedAt;
   $('integrityStatus').textContent = !check ? 'No integrity check has been run in this session.'

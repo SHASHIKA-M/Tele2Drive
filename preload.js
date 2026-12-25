@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   pauseUploads: call('pauseUploads'),
   resumeUploads: call('resumeUploads'),
   cancelUpload: call('cancelUpload'),
+  reviewUpload: call('reviewUpload'),
   searchFiles: call('searchFiles'),
   setFavorite: call('setFavorite'),
   openDriveFile: call('openDriveFile'),
