@@ -247,12 +247,21 @@ public final class DriveIndex {
         return withMainChannelFile(fileName, messageId, size, modifiedAt, cipherIv, null);
     }
     public DriveIndex withMainChannelFile(String fileName, long messageId, long size, long modifiedAt, String cipherIv, String sha256) {
-        return withMainChannelFile(fileName, messageId, size, modifiedAt, cipherIv, sha256, true);
+        return withMainChannelFile(fileName, messageId, size, modifiedAt, cipherIv, sha256, true, true);
     }
 
-    /** Adds a main-channel file without moving the high-water cursor during an incomplete backfill. */
     DriveIndex withMainChannelFile(String fileName, long messageId, long size, long modifiedAt,
                                    String cipherIv, String sha256, boolean advanceCursor) {
+        return withMainChannelFile(fileName, messageId, size, modifiedAt, cipherIv, sha256, advanceCursor, true);
+    }
+
+    /** Backfill must not turn an old Telegram message into a newer explicit recreation. */
+    DriveIndex withMainChannelFileForBackfill(String fileName, long messageId, long size, long modifiedAt) {
+        return withMainChannelFile(fileName, messageId, size, modifiedAt, null, null, false, false);
+    }
+
+    private DriveIndex withMainChannelFile(String fileName, long messageId, long size, long modifiedAt,
+                                           String cipherIv, String sha256, boolean advanceCursor, boolean clearTombstone) {
         String safe = safeFileName(fileName, messageId);
         String candidate = "/" + safe;
         String key = candidate.toLowerCase(Locale.ROOT);
@@ -276,7 +285,23 @@ public final class DriveIndex {
             Map<String, DriveItem> copy = new LinkedHashMap<>(byPath);
             copy.put(key, item);
             long cursor = advanceCursor ? Math.max(mainChannelLastId, messageId) : mainChannelLastId;
-            return copyWith(copy, metadata(), cursor, revision + 1);
+            JSONObject meta = metadata();
+            JSONObject tombs = meta.optJSONObject("tombstones");
+            if (clearTombstone) {
+                if (tombs != null) {
+                    tombs.remove(key);
+                    if (tombs.length() == 0) meta.remove("tombstones");
+                }
+            } else if (tombs != null) {
+                long tombAt = tombs.optLong(key, 0);
+                long itemTime = Math.max(0, modifiedAt);
+                if (tombAt > 0 && tombAt >= itemTime) return this;
+                if (tombAt > 0) {
+                    tombs.remove(key);
+                    if (tombs.length() == 0) meta.remove("tombstones");
+                }
+            }
+            return copyWith(copy, meta, cursor, revision + 1);
         } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
     }
 

@@ -427,9 +427,9 @@ public final class TelegramDriveBackend implements DriveBackend {
                 DriveItem.MediaInfo media = mediaInfo(message);
                 if (media == null || INDEX_FILE_NAME.equals(media.name)) continue;
                 int previousSize = result.size();
-                // Do not let per-file imports advance the cursor before the scan is complete.
-                DriveIndex updated = result.withMainChannelFile(media.name, message.id, media.size,
-                        Math.max(0, message.date) * 1000L, null, null, false);
+                // Keep the cursor fixed during backfill and honor deletion tombstones.
+                DriveIndex updated = result.withMainChannelFileForBackfill(media.name, message.id, media.size,
+                        Math.max(0, message.date) * 1000L);
                 result = updated;
                 if (updated.size() > previousSize) newFiles++;
             }

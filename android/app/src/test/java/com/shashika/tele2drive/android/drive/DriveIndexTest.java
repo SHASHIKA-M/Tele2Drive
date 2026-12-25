@@ -126,6 +126,27 @@ public final class DriveIndexTest {
         assertNotNull(merged.get("/zero.txt"));
     }
 
+    @Test public void explicitRecreationClearsStaleTombstone() throws Exception {
+        DriveIndex deleted = DriveIndex.empty().withMainChannelFile("recreated.txt", 12, 4, 100)
+                .moveToRecycleBin("/recreated.txt").index;
+        DriveIndex recreated = deleted.withMainChannelFile("recreated.txt", 13, 4, 200);
+        assertNotNull(recreated.get("/recreated.txt"));
+        assertFalse(recreated.metadata().has("tombstones"));
+    }
+
+    @Test public void backfillHonorsDeletionTombstones() throws Exception {
+        DriveIndex deleted = DriveIndex.empty().withMainChannelFile("old.txt", 12, 4, 100)
+                .moveToRecycleBin("/old.txt").index;
+        DriveIndex scanned = deleted.withMainChannelFileForBackfill("old.txt", 13, 4, 200);
+        assertNull(scanned.get("/old.txt"));
+        assertTrue(scanned.metadata().optJSONObject("tombstones").has("/old.txt"));
+
+        DriveIndex recreated = deleted.withMainChannelFileForBackfill("old.txt", 13, 4,
+                System.currentTimeMillis() + 10000);
+        assertNotNull(recreated.get("/old.txt"));
+        assertFalse(recreated.metadata().has("tombstones"));
+    }
+
     @Test public void recycleBinEntriesMergeAcrossSnapshots() throws Exception {
         DriveIndex local = DriveIndex.empty().withMainChannelFile("local.txt", 1, 1, 100);
         DriveIndex.RecycleResult localTrash = local.moveToRecycleBin("/local.txt");
@@ -152,7 +173,7 @@ public final class DriveIndexTest {
 
     @Test public void incompleteBackfillAndPendingUploadDoNotAdvanceCursor() throws Exception {
         DriveIndex base = DriveIndex.empty().advanceMainChannelCursor(10);
-        DriveIndex scanned = base.withMainChannelFile("backfill.txt", 20, 1, 100, null, null, false);
+        DriveIndex scanned = base.withMainChannelFileForBackfill("backfill.txt", 20, 1, 100);
         assertNotNull(scanned.get("/backfill.txt"));
         assertEquals(10, scanned.mainChannelLastId);
 
