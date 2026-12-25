@@ -632,6 +632,7 @@ class DriveServer {
         enviadoAntes += r.size;
         const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
         if (r.cx) x.cx = r.cx;
+        if (r.mac) x.mac = r.mac;
         parts.push(x);
         envio = null;
       };
@@ -686,13 +687,44 @@ class DriveServer {
     // grava no índice e apaga a versão antiga (se ninguém mais usa)
     const size = parts.reduce((a, x) => a + x.size, 0);
     const sha256 = contentHash.digest('hex');
-    const old = this.index.putFile(p, { size, parts, sha256 });
+
+    // Duplicata: o mesmo conteúdo (tamanho + SHA-256) já vive na conta. Aponta para as mensagens que já
+    // existem e apaga as que acabaram de ser enviadas — nada é guardado duas vezes.
+    let finais = parts, compartilhado = null;
+    if (this.ganchos.dedupeHit) {
+      try {
+        const hit = this.ganchos.dedupeHit({ path: p, sha256, size, parts });
+        const iguais = hit && hit.parts ? hit.parts : null;
+        if (iguais && iguais.length && require('./dedupe').mesmasPartes(iguais, parts)) {
+          finais = iguais;
+          compartilhado = hit.path || null;
+        }
+      } catch (e) { this.log('Duplicate check skipped:', e.message); }
+    }
+
+    // Histórico: o conteúdo que está sendo substituído vira uma versão em vez de sumir.
+    const atual = this.index.get(p);
+    if (atual && atual.type === 'file' && this.ganchos.guardarVersao && atual.parts && atual.parts.length) {
+      try { this.ganchos.guardarVersao(atual); } catch (e) { this.log('Could not keep the previous version:', e.message); }
+    }
+
+    const old = this.index.putFile(p, { size, parts: finais, sha256 });
     const seg = Math.max((Date.now() - t.started) / 1000, 0.1);
-    this.log(`Sent to Telegram: ${p} (${(size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s${chave ? ', encrypted' : ''})`);
+    this.log(compartilhado
+      ? `Already in the drive: ${p} (${(size / 1048576).toFixed(1)} MB, identical to ${compartilhado}); the new copy was discarded.`
+      : `Sent to Telegram: ${p} (${(size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s${chave ? ', encrypted' : ''})`);
     if (this.ganchos.transferencia) { try { this.ganchos.transferencia({ id: t.id, success: true, name, size }); } catch {} }
-    await this._deleteOrphans(old, this.carenciaApagar);
+    if (compartilhado) await this._deleteOrphans(parts);
+    else await this._deleteOrphans(old, this.carenciaApagar);
     res.writeHead(existing ? 204 : 201);
     res.end();
+  }
+
+  /** Libera mensagens que deixaram de pertencer a qualquer arquivo, versão ou item da lixeira. */
+  async esquecerPartes(parts) {
+    if (!Array.isArray(parts) || !parts.length) return false;
+    await this._deleteOrphans(parts);
+    return true;
   }
 
   /**

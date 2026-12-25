@@ -20,6 +20,8 @@ const { reconnectDelayMs, isPermanentReconnectError } = require('./recovery-poli
 const { getPerformanceMonitor } = require('./performance-monitor');
 const proxyModule = require('./proxy');
 const busca = require('./busca');
+const dedupe = require('./dedupe');
+const versoes = require('./versoes');
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -99,6 +101,10 @@ class Engine {
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
   _limiteUploadKBps() { const kbps = Number(this.config.uploadLimitKBps); return Number.isFinite(kbps) ? Math.max(0, Math.min(10240, kbps)) : 0; }
   _cacheMaxAgeDays() { const days = Number(this.config.cacheMaxAgeDays); return Number.isFinite(days) ? Math.max(0, Math.min(365, days)) : 0; }
+  /** Duplicate detection is on unless the user turned it off in Options. */
+  _dedupeAtivo() { return this.config.dedupe !== false; }
+  /** How many previous versions of each file to keep (0 = off). */
+  _versoesMax() { const n = Number(this.config.versoesMax); return Number.isFinite(n) ? Math.max(0, Math.min(20, Math.floor(n))) : versoes.MAX_POR_ARQUIVO; }
 
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
@@ -223,6 +229,8 @@ class Engine {
       cachePreviasMB: this._limitePrevias(),
       cacheMaxAgeDays: this._cacheMaxAgeDays(),
       resourceProfile: this._resourceProfile(),
+      dedupe: { ativo: this._dedupeAtivo(), ...dedupe.resumo(this.index) },
+      versoes: { max: this._versoesMax(), ...versoes.resumo(this.index) },
       cifra: this._cifraInfo(),
       freeLetters: this._letters || [],
       winfsp: winfspInstalled(),
@@ -371,7 +379,7 @@ class Engine {
   _cifraInfo() {
     const cofre = this.index.meta.cifra;
     const temChave = !!(this.tg && this.tg.chave);
-    return { ligado: !!this.config.cifrar && temChave, existe: !!cofre, desbloqueada: temChave, precisaSenha: !!cofre && !temChave };
+    return { ligado: !!this.config.cifrar && temChave, existe: !!cofre, desbloqueada: temChave, precisaSenha: !!cofre && !temChave, id: (cofre && cofre.id) || null };
   }
 
   _guardarChave(k) {
@@ -429,6 +437,25 @@ class Engine {
     this.log('Encryption password changed.');
     this._emit();
     return this._cifraInfo();
+  }
+
+  /**
+   * Kit de recuperação: o cofre (chave-mestra embrulhada com a senha) num arquivo local.
+   * Serve para quando o índice do canal se perde mas a senha continua com a pessoa.
+   * Nunca contém a chave em claro — restaurar ainda exige a senha.
+   */
+  recoveryKit() {
+    const cofre = this.index.meta.cifra;
+    if (!cofre) return null;
+    return {
+      app: 'Tele2Drive',
+      kind: 'encryption-recovery-kit',
+      version: 1,
+      keyId: cofre.id || null,
+      wrappedKey: cofre,
+      createdAt: new Date().toISOString(),
+      note: 'This file holds the encryption key wrapped with your password. It is useless without the password. Keep both, in different places.',
+    };
   }
 
   /** Chave própria (avançado) tem prioridade; senão usa a embutida no app. */
@@ -847,7 +874,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, uploadStarted: (info) => this.operationJournal.beginUpload(info), transferencia: (info) => { this.operationJournal.finish(info.id, !!info.success, { cancelled: !!info.cancelled }); this.onTransfer(info); }, aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, dedupeHit: (info) => { if (!this._dedupeAtivo()) return null; const hit = dedupe.procurarDuplicado(this.index, info); if (!hit) return null; const partes = dedupe.partesCompartilhadas(hit); return partes ? { path: hit.path, parts: partes } : null; }, guardarVersao: (node) => { const max = this._versoesMax(); if (max <= 0) return null; return versoes.guardar(this.index, node.path, node, { max }); }, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, uploadStarted: (info) => this.operationJournal.beginUpload(info), transferencia: (info) => { this.operationJournal.finish(info.id, !!info.success, { cancelled: !!info.cancelled }); this.onTransfer(info); }, aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
 
     });
     await this.server.listen(0);
@@ -962,7 +989,7 @@ class Engine {
     if (this._integrityBusy) throw new Error('An integrity check is already running.');
     this._integrityBusy = true;
     const files = [...this.index.nodes.values()].filter((n) => n.type === 'file');
-    const report = { startedAt: Date.now(), total: files.length, checked: 0, verified: 0, legacy: 0, missing: 0, mismatched: 0, errors: 0, issues: [], currentPath: '' };
+    const report = { startedAt: Date.now(), total: files.length, checked: 0, verified: 0, legacy: 0, missing: 0, mismatched: 0, errors: 0, authenticated: 0, unauthenticated: 0, tampered: 0, issues: [], currentPath: '' };
     this._integrityCheck = report;
     this._emit();
     try {
@@ -971,12 +998,23 @@ class Engine {
         if (!/^[a-f0-9]{64}$/i.test(node.sha256 || '')) { report.legacy++; report.checked++; this._emit(); continue; }
         const hash = crypto.createHash('sha256');
         let size = 0;
+        let tampered = false, semMac = false;
         try {
           for (const part of node.parts || []) {
             if (!Number.isFinite(part.size) || part.size < 0) throw new Error('Invalid part size in index.');
-            for await (const chunk of this.tg.readRange(part, 0, part.size - 1)) { hash.update(chunk); size += chunk.length; }
+            // Cifrado: autentica o texto cifrado (encrypt-then-MAC) na mesma passagem que confere o SHA-256
+            // do texto claro, sem baixar o arquivo duas vezes.
+            const mac = part.cx && part.mac && this.tg.chave ? cifra.criarMac(this.tg.chave) : null;
+            if (part.cx && !part.mac) semMac = true;
+            const onRawChunk = mac ? (raw) => mac.update(raw) : undefined;
+            for await (const chunk of this.tg.readRange(part, 0, part.size - 1, { onRawChunk })) { hash.update(chunk); size += chunk.length; }
+            if (mac && !cifra.macConfere(part.mac, mac.tag())) tampered = true;
           }
+          if (tampered) { report.tampered++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'authentication mismatch' }); }
+          if (semMac) report.unauthenticated++;
+          else if (!tampered) report.authenticated++;
           if (size !== Number(node.size)) { report.mismatched++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'size mismatch' }); }
+          else if (tampered) { /* já contabilizado acima */ }
           else if (hash.digest('hex') !== node.sha256.toLowerCase()) { report.mismatched++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'checksum mismatch' }); }
           else report.verified++;
         } catch (e) {
@@ -987,13 +1025,57 @@ class Engine {
         this._emit();
       }
       report.finishedAt = Date.now();
-      this.log(`Integrity check complete: ${report.verified} verified, ${report.legacy} legacy/unverifiable, ${report.missing} missing, ${report.mismatched} mismatch, ${report.errors} error(s).`);
+      this.log(`Integrity check complete: ${report.verified} verified, ${report.authenticated} authenticated, ${report.unauthenticated} without a MAC, ${report.tampered} tampered, ${report.legacy} legacy/unverifiable, ${report.missing} missing, ${report.mismatched} mismatch, ${report.errors} error(s).`);
       return { ...report };
     } finally {
       this._integrityBusy = false;
       report.currentPath = '';
       this._emit();
     }
+  }
+
+  // ---------- file versions (phase 3) ----------
+  versions(path) {
+    const node = this.index.get(path);
+    if (!node || node.type !== 'file') throw new Error('That file is not in the drive.');
+    return { path: node.path, current: { size: node.size, mtime: node.mtime, sha256: node.sha256 || null }, versions: versoes.listar(this.index, node.path), max: this._versoesMax() };
+  }
+
+  async restoreVersion(path, at) {
+    const r = versoes.restaurar(this.index, path, at, { max: this._versoesMax() || versoes.MAX_POR_ARQUIVO });
+    this.log(`Restored an earlier version of ${path}.`);
+    // The content that was current became a version, so nothing is lost by restoring.
+    if (this.server && r && r.parts && r.parts.length) {
+      try { await this.server.esquecerPartes(r.parts); } catch (e) { this.log('Could not release the replaced messages:', e.message); }
+    }
+    this._emit();
+    return this.versions(path);
+  }
+
+  async deleteVersion(path, at) {
+    const partes = versoes.apagar(this.index, path, at);
+    if (partes.length && this.server) {
+      try { await this.server.esquecerPartes(partes); } catch (e) { this.log('Could not release the version messages:', e.message); }
+    }
+    this.log(`Dropped one stored version of ${path}.`);
+    this._emit();
+    return this.versions(path);
+  }
+
+  setDedupe(on) { this.config.dedupe = !!on; this.saveConfig(this.config); this._emit(); return this._dedupeAtivo(); }
+
+  setVersoesMax(n) {
+    this.config.versoesMax = Math.max(0, Math.min(20, Math.floor(Number(n) || 0)));
+    if (this.config.versoesMax === 0) {
+      // Turning history off drops what is stored, releasing the messages.
+      const partes = versoes.todasAsPartes(this.index);
+      if (this.index.meta.versoes) delete this.index.meta.versoes;
+      this.index.changed();
+      if (partes.length && this.server) this.server.esquecerPartes(partes).catch(() => {});
+    }
+    this.saveConfig(this.config);
+    this._emit();
+    return this._versoesMax();
   }
 
   importIndexBackup(data) {

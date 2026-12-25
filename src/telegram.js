@@ -81,7 +81,7 @@ class TelegramStorage {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: 'Tele2Drive',
-      appVersion: '0.16.0',
+      appVersion: '0.17.0',
       systemVersion: 'Windows',
       ...(gramProxy ? { proxy: gramProxy } : {}),
     });
@@ -393,7 +393,7 @@ class TelegramStorage {
           attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
         });
         tg._cacheMessage((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, msg);
-        return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
+        return cif ? { msgId: msg.id, size: recebido, cx: cif.iv, mac: cif.tag() } : { msgId: msg.id, size: recebido };
       },
       cancelar() { cancelado = true; },
       get recebido() { return recebido; },
@@ -869,7 +869,7 @@ class TelegramStorage {
   }
 
   /** Lê bytes [start, end] (inclusivo). A signal cancela retries e leituras pendentes quando o cliente fecha. */
-  async *readRange(part, start, end, { signal, onRemoteChunk, onCacheEvent, onServedChunk, priority = 'foreground' } = {}) {
+  async *readRange(part, start, end, { signal, onRemoteChunk, onCacheEvent, onServedChunk, onRawChunk, priority = 'foreground' } = {}) {
     if (end < start) return;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -905,6 +905,9 @@ class TelegramStorage {
         const chunkFromCache = state.cacheSources?.get(o) === 'cache';
         state.cacheSources?.delete(o);
         checkAbort(controller.signal);
+        // onRawChunk recebe o texto cifrado antes de decifrar: é assim que a verificação de integridade
+        // confere o MAC do arquivo sem baixar os bytes duas vezes.
+        if (onRawChunk) { try { onRawChunk(raw); } catch {} }
         const buf = this._abrir(part, o, raw);
         lidos++;
         if (lidos >= 2) paralelo = Math.min(PARALLEL, Math.max(1, requestedChunks - lidos));
@@ -1054,7 +1057,7 @@ async function validarChave(apiId, apiHash, proxy = null) {
   if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
   const gramProxy = proxy ? proxyModule.toGramJs(proxy) : undefined;
   const c = new TelegramClient(new StringSession(''), id, hash, {
-    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.16.0', systemVersion: 'Windows',
+    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.17.0', systemVersion: 'Windows',
     ...(gramProxy ? { proxy: gramProxy } : {}),
   });
   c.setLogLevel('error');

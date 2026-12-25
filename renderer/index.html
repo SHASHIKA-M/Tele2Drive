@@ -292,6 +292,21 @@
       <div class="acoes"><button class="perigo" id="btEmptyTrash">Empty Recycle Bin</button></div>
     </div>
     <div class="cartao">
+      <h2>Duplicates and file versions</h2>
+      <p class="dica">Every uploaded file is fingerprinted with SHA-256 (the same hash the integrity check uses). When the same content arrives again — copied to another folder, or written twice by a program — the drive points at the copy that already exists instead of storing it again. Files under 4 MB are skipped: the bookkeeping would cost more than the saving.</p>
+      <label class="chave"><input type="checkbox" id="optDedupe"> Skip storing identical content twice</label>
+      <label>Keep previous versions of an overwritten file<select id="optVersoes">
+        <option value="0">Off</option>
+        <option value="1">1 version</option>
+        <option value="3">3 versions</option>
+        <option value="5">5 versions</option>
+        <option value="10">10 versions</option>
+      </select></label>
+      <p class="dica" id="infoDedupe"></p>
+      <div class="acoes"><button class="prim" id="btSalvarDedupe">Save</button></div>
+      <p class="dica">Versions are stored once and pruned oldest-first, with a budget across the whole account, so history cannot fill the channel by itself. Open <b>History</b> next to a search result to see and restore them.</p>
+    </div>
+    <div class="cartao">
       <h2>File encryption (optional)</h2>
       <p class="dica">Comes turned off. When you turn it on, every file you upload is <b>encrypted here on your computer</b> (AES-256) before going to Telegram. There it stays as a scrambled file with a random name: <b>nobody can open it</b>, not even Telegram itself, nor anyone who gets into your account. It only opens through Tele2Drive, with your account and your encryption password.</p>
       <div class="aviso">If you forget that password, the encrypted files cannot be recovered by anyone. And they don't open in the Telegram app on your phone, only through Tele2Drive. Files already in the drive don't change: it applies to the next uploads.</div>
@@ -318,6 +333,9 @@
           </div>
           <div class="acoes"><button class="sec" id="btCifraTrocar">Change password</button></div>
         </details>
+        <p class="dica" id="cifraDigital"></p>
+        <div class="acoes"><button class="sec" id="btKitRecuperacao">Save recovery kit…</button></div>
+        <p class="dica">The recovery kit is the key wrapped with your password, saved as a file. It is useless without the password, and it is the only way back in if the index on Telegram is ever lost.</p>
       </div>
     </div>
     <div class="cartao">
@@ -457,6 +475,13 @@
     <button class="sec" id="btProxyFechar" type="button">Close</button>
   </div>
 </dialog>
+  <dialog id="dlgVersoes" class="dlg" aria-labelledby="dlgVersoesTitulo">
+    <h2 id="dlgVersoesTitulo">File versions</h2>
+    <p class="dica" id="versoesCaminho"></p>
+    <p class="dica">Older versions are previous contents of this file, kept on Telegram so an overwrite can be undone. Restoring keeps today's content as a version too.</p>
+    <div id="versoesLista" class="file-results"></div>
+    <div class="acoes"><button class="sec" id="btVersoesFechar">Close</button></div>
+  </dialog>
 
 <!-- App lock screen: covers the whole window while the main process refuses other calls. -->
 <div id="telaBloqueio" class="bloqueio oculto" role="dialog" aria-modal="true" aria-labelledby="bloqueioTitulo">

@@ -10,6 +10,7 @@ const engine = fs.readFileSync(path.join(root, 'src', 'engine.js'), 'utf8');
 const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
 const preload = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
 const stub = fs.readFileSync(path.join(root, 'build', 'stub-preload.js'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'src', 'webdav.js'), 'utf8');
 
 const htmlIds = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
 const used = new Set([...js.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]));
@@ -76,6 +77,16 @@ const checks = {
     && main.includes('ALLOWED_WHILE_LOCKED') && main.includes('powerMonitor.getSystemIdleTime()'),
   'fuzzy search wired': fs.existsSync(path.join(root, 'src', 'busca.js')) && engine.includes('busca.rankear(')
     && ['searchKind', 'searchSize', 'searchDate'].every((id) => htmlIds.has(id) && js.includes(`$('${id}')`)),
+  'versions wired': ['versions', 'restoreVersion', 'deleteVersion']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && stub.includes(`'${k}'`) && preload.includes(`call('${k}')`))
+    && fs.existsSync(path.join(root, 'src', 'versoes.js'))
+    && engine.includes('guardarVersao: (node)')
+    && fs.readFileSync(path.join(root, 'src', 'index-store.js'), 'utf8').includes('this.meta.versoes'),
+  'dedupe wired': fs.existsSync(path.join(root, 'src', 'dedupe.js'))
+    && engine.includes('dedupeHit: (info)') && server.includes('ganchos.dedupeHit')
+    && engine.includes('dedupe.procurarDuplicado'),
+  'authenticated encryption wired': fs.readFileSync(path.join(root, 'src', 'cifra.js'), 'utf8').includes('function criarMac')
+    && server.includes('x.mac = r.mac') && engine.includes('cifra.macConfere(part.mac'),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

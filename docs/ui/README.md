@@ -1,17 +1,18 @@
-# Tele2Drive 0.16.0 — UI screenshots
+# Tele2Drive 0.17.0 — UI screenshots
 
 Rendered from the real `renderer/index.html` + `renderer/app.js` + `renderer/style.css`
 in headless Chromium with a mocked `window.api` (sample data: 1,284 files · 68.4 GB ·
-MTProto route `proxy.example.com:443` · app lock on, 5 min idle). Viewport 1280×820 at
-2× and downscaled to 1600 px wide. No production code was altered for the shots.
+MTProto route `proxy.example.com:443` · app lock on, 5 min idle · duplicates and versions stored).
+Viewport 1280×820 at 2× and downscaled to 1600 px wide. No production code was altered for the shots.
 
-The three features added in 0.16.0 and where they show up:
+The features added in 0.16.0/0.17.0 and where they show up:
 
 | Feature | Where it is visible |
 | --- | --- |
+| Ranked fuzzy search | Drive tab → **Search & favorites** (filters + "best match first") |
 | Connection route (MTProto / SOCKS5 proxy) | Options → **Connection route** card, the `#dlgProxy` dialog, the route chip on the Drive tab, the sign-in screen |
 | App lock (PIN) | Options → **App lock** card, full-screen lock overlay |
-| Ranked fuzzy search | Drive tab → **Search & favorites** (filters + "best match first") |
+| SHA-256 deduplication + file version history | Options → **Duplicates and file versions** card, **History** dialog from any search result |
 
 ## 1. Ranked, filterable search — Drive tab
 
@@ -47,16 +48,32 @@ button. **App lock**: PIN requirement explained (not disk encryption, no recover
 delete the `lock` entry from `config.json`), idle timeout selector, "Unmount the drive
 while the window is locked", *Save lock options*, *Lock now*, *Change or remove the PIN*.
 
-## 5. Lock screen
+## 5. Duplicates and file versions — Options
 
-![App lock screen](05-app-lock-screen.png)
+![Duplicates and file versions card](05-options-duplicates.png)
+
+Duplicate detection uses the SHA-256 the integrity check already stores: a second copy of the same
+content points at the messages that already exist and is not uploaded twice. The card also sets how
+many previous versions to keep and shows how much the stored duplicates and versions occupy.
+
+## 6. Version history dialog
+
+![Version history dialog](06-versions-dialog.png)
+
+Opened with **History** next to any search result. Each row is a previous content of the file with its
+size and date; **Restore** brings it back (the current content becomes a version, so it is reversible)
+and **Delete** drops it and releases its messages.
+
+## 7. Lock screen
+
+![App lock screen](07-app-lock-screen.png)
 
 Full-window overlay with a numeric keypad. While it is up the app refuses every other
 action, and the drive can be unmounted so Windows Explorer cannot read it either.
 
-## 6. Sign-in screen — route before the QR scan
+## 8. Sign-in screen — route before the QR scan
 
-![Sign-in screen with the connection route entry](06-login-route-entry.png)
+![Sign-in screen with the connection route entry](08-login-route-entry.png)
 
 The *Connection route (proxy)* button and the `Connection route: …` note sit under the
 QR card, so a blocked network can be fixed **before** the QR code is scanned.

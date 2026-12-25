@@ -9,6 +9,13 @@ const crypto = require('crypto');
 
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
+// Autenticação dos bytes cifrados (encrypt-then-MAC). O CTR não autentica nada por si só; sem um MAC,
+// alguém com acesso ao canal poderia trocar bytes e a unidade devolveria lixo como se fosse o arquivo.
+// A subchave do MAC é derivada da chave-mestra com HKDF-SHA256, então nunca é guardada em separado e
+// muda junto com a chave (trocar a senha não muda a chave-mestra; trocar a chave muda as duas).
+// Implementado de forma independente a partir da descrição do comportamento (ver docs/ULTIMATE-UPGRADE.md §6).
+const INFO_MAC = Buffer.from('teledrive-file-mac-v1');
+
 function derivar(senha, sal) {
   return crypto.scryptSync(String(senha).normalize('NFC'), sal, 32, SCRYPT);
 }
@@ -39,6 +46,25 @@ function abrirCofre(cofre, senha) {
   } catch { throw Object.assign(new Error('Wrong encryption password.'), { code: 'SENHA' }); }
 }
 
+/** Subchave de autenticação (HKDF-SHA256 da chave-mestra, separada por rótulo). */
+function chaveMac(chave) {
+  if (!Buffer.isBuffer(chave) || chave.length !== 32) throw new Error('Invalid encryption key.');
+  return Buffer.from(crypto.hkdfSync('sha256', chave, Buffer.alloc(0), INFO_MAC, 32));
+}
+
+/** Acumulador do MAC do texto cifrado, usado durante o envio. */
+function criarMac(chave) {
+  const h = crypto.createHmac('sha256', chaveMac(chave));
+  return { update: (b) => h.update(b), tag: () => h.digest('base64') };
+}
+
+/** Confere um MAC recebido sem vazar tempo por comparação de string. */
+function macConfere(esperado, calculado) {
+  const a = Buffer.from(String(esperado || ''), 'base64');
+  const b = Buffer.from(String(calculado || ''), 'base64');
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+}
+
 /** Contador do CTR no byte 'offset' (múltiplo de 16 ou não). */
 function contador(iv, offset) {
   const n = (BigInt('0x' + iv.toString('hex')) + BigInt(Math.floor(offset / 16))) % (1n << 128n);
@@ -54,11 +80,33 @@ function aplicarCTR(chave, ivB64, offset, buf) {
   return d.update(buf);
 }
 
-/** Cifrador em fluxo para um envio novo. */
+/** Cifrador em fluxo para um envio novo: devolve o IV e, no fim, o MAC do texto cifrado. */
 function novoCifrador(chave) {
   const iv = crypto.randomBytes(16);
   const c = crypto.createCipheriv('aes-256-ctr', chave, iv);
-  return { iv: iv.toString('base64'), cifrar: (b) => c.update(b) };
+  const mac = criarMac(chave);
+  return {
+    iv: iv.toString('base64'),
+    cifrar: (b) => { const out = c.update(b); mac.update(out); return out; },
+    tag: () => mac.tag(),
+  };
 }
 
-module.exports = { idChave, criarCofre, embrulhar, abrirCofre, aplicarCTR, novoCifrador };
+/**
+ * Confere o MAC de um arquivo cifrado lendo o texto cifrado em trechos.
+ * 'lercifrado(offset, tamanho)' devolve um Buffer com os bytes cifrados naquele ponto.
+ */
+async function verificarMac(chave, parte, lercifrado) {
+  if (!parte || !parte.mac) return { estado: 'sem-mac' };
+  if (!chave) throw Object.assign(new Error('This file is encrypted. Enter the encryption password in Options to open it.'), { code: 'EACCES' });
+  const h = crypto.createHmac('sha256', chaveMac(chave));
+  const total = Number(parte.size) || 0;
+  const PASSO = 4 * 1024 * 1024;
+  for (let o = 0; o < total; o += PASSO) {
+    const buf = await lercifrado(o, Math.min(PASSO, total - o));
+    h.update(buf);
+  }
+  return { estado: macConfere(parte.mac, h.digest('base64')) ? 'ok' : 'falhou' };
+}
+
+module.exports = { idChave, criarCofre, embrulhar, abrirCofre, aplicarCTR, novoCifrador, chaveMac, criarMac, macConfere, verificarMac };

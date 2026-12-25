@@ -4,6 +4,12 @@ const api = window.api;
 let estado = null;
 const translatedOriginals = new WeakMap();
 const siText = {
+  'Duplicates and file versions': 'අනුපිටපත් සහ ගොනු අනුවාද',
+  'Skip storing identical content twice': 'සමාන අන්තර්ගතය දෙවරක් ගබඩා නොකරන්න',
+  'Keep previous versions of an overwritten file': 'ප්‍රතිස්ථාපනය වූ ගොනුවක පෙර අනුවාද තබා ගන්න',
+  'History': 'ඉතිහාසය', 'File versions': 'ගොනු අනුවාද', 'Save': 'සුරකින්න',
+  'Current content': 'වර්තමාන අන්තර්ගතය', 'Restore': 'ප්‍රතිස්ථාපනය', 'Delete': 'මකන්න',
+  'Connection route': 'සම්බන්ධතා මාර්ගය', 'App lock': 'යෙදුම් අගුළුව',
   'Drive': 'ඩ්‍රයිව්', 'Sync': 'සමමුහුර්තකරණය', 'Options': 'සැකසුම්', 'Log': 'ලොග්', '+ Account': '+ ගිණුම',
   'Search & favorites': 'සෙවීම සහ ප්‍රියතම', 'Search files...': 'ගොනු සොයන්න...',
   'Favorites only': 'ප්‍රියතම පමණක්', 'Transfers': 'මාරු කිරීම්',
@@ -241,7 +247,11 @@ async function searchLibrary() {
     fav.onclick = async () => { if (await chamar(fav, 'setFavorite', f.path, !f.favorite)) searchLibrary(); };
     const open = document.createElement('button'); open.className = 'sec'; open.textContent = 'Open';
     open.onclick = async () => { const x = await chamar(open, 'openDriveFile', f.path); if (x && typeof x === 'string') toast(x, true); };
-    row.append(name, size, fav, open); el.appendChild(row);
+    if (f.type === 'dir') { row.append(name, size, fav, open); el.appendChild(row); continue; }
+    const hist = document.createElement('button'); hist.className = 'sec'; hist.textContent = 'History';
+    hist.title = 'See and restore earlier versions of this file';
+    hist.onclick = () => abrirVersoes(f.path);
+    row.append(name, size, fav, hist, open); el.appendChild(row);
   }
 }
 let archiveExtractor = null;
@@ -499,6 +509,7 @@ function render(s) {
     : mi.rodando ? 'Preparing thumbnails from the folder you opened…' : 'Idle; only opened folders are prepared, in small batches.';
   $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${(s.previas.arquivos || 0).toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
+  renderDedupe(s);
   renderCifra(s.cifra);
   renderChave(s.apiKey);
 
@@ -688,6 +699,8 @@ async function carregarOpcoes() {
   sel.value = String(o.cachePreviasMB);
   pastaCacheEscolhida = undefined;
   $('infoPastaCache').textContent = o.pastaCache;
+  $('optDedupe').checked = o.dedupe !== false;
+  $('optVersoes').value = String(o.versoesMax === undefined ? 5 : o.versoesMax);
   atualizaModo();
 }
 $('btPastaCache').onclick = async () => {
@@ -775,22 +788,89 @@ $('btLimparChave').onclick = async () => {
 };
 
 // ---------- optional encryption ----------
+function renderDedupe(s) {
+  const el = $('infoDedupe');
+  if (!el) return;
+  const d = s.dedupe || {};
+  const v = s.versoes || {};
+  const partes = [];
+  if (d.ativo !== false) partes.push(d.arquivos ? `Identical content already saved: ${d.arquivos} copy(ies) in ${d.grupos} group(s) — no extra space used.` : 'No identical content detected yet.');
+  else partes.push('Duplicate detection is off.');
+  partes.push(v.versoes ? `Versions stored: ${v.versoes} for ${v.caminhos} file(s), using ${fmt(v.bytes)}.` : 'No older versions stored.');
+  el.textContent = partes.join(' ');
+}
+
+let versaoCaminho = null;
+async function abrirVersoes(caminho) {
+  versaoCaminho = caminho;
+  const dlg = $('dlgVersoes');
+  $('versoesCaminho').textContent = caminho;
+  const lista = $('versoesLista');
+  lista.innerHTML = '<p class="vazio">Loading versions…</p>';
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  const r = await chamar(null, 'versions', caminho);
+  if (!r) { lista.innerHTML = '<p class="vazio">Could not read the versions.</p>'; return; }
+  lista.replaceChildren();
+  const atual = document.createElement('div');
+  atual.className = 'file-result';
+  const nome = document.createElement('span'); nome.className = 'file-path'; nome.textContent = 'Current content';
+  const tam = document.createElement('small'); tam.textContent = fmt(r.current.size);
+  atual.append(nome, tam);
+  lista.appendChild(atual);
+  if (!r.versions.length) {
+    const vazio = document.createElement('p'); vazio.className = 'vazio';
+    vazio.textContent = r.max > 0 ? 'This file was never overwritten since versions were turned on.' : 'Version history is off in Options.';
+    lista.appendChild(vazio);
+    return;
+  }
+  for (const v of r.versions) {
+    const row = document.createElement('div'); row.className = 'file-result';
+    const nomeV = document.createElement('span'); nomeV.className = 'file-path';
+    nomeV.textContent = new Date(v.at).toLocaleString();
+    const tamV = document.createElement('small'); tamV.textContent = fmt(v.size);
+    const restaurar = document.createElement('button'); restaurar.className = 'sec'; restaurar.textContent = 'Restore';
+    restaurar.onclick = async () => {
+      if (!confirm('Restore this version? The content that is there now becomes a version too, so you can go back.')) return;
+      const x = await chamar(restaurar, 'restoreVersion', caminho, v.at);
+      if (x) { toast('Version restored.'); abrirVersoes(caminho); if (telaAtual === 'unidade') searchLibrary(); }
+    };
+    const apagar = document.createElement('button'); apagar.className = 'sec'; apagar.textContent = 'Delete';
+    apagar.onclick = async () => {
+      if (!confirm('Delete this stored version? Its messages are removed from Telegram.')) return;
+      const x = await chamar(apagar, 'deleteVersion', caminho, v.at);
+      if (x) { toast('Version deleted.'); abrirVersoes(caminho); }
+    };
+    row.append(nomeV, tamV, restaurar, apagar);
+    lista.appendChild(row);
+  }
+}
+$('btVersoesFechar').onclick = () => { const d = $('dlgVersoes'); if (typeof d.close === 'function') d.close(); else d.removeAttribute('open'); };
+
 function renderCifra(c) {
   if (!c) return;
   $('cifraNova').classList.toggle('oculto', c.existe);
   $('cifraDesbloq').classList.toggle('oculto', !c.precisaSenha);
   $('cifraAtiva').classList.toggle('oculto', !(c.existe && c.desbloqueada));
   if (document.activeElement !== $('optCifrar')) $('optCifrar').checked = c.ligado;
+  $('cifraDigital').textContent = c.existe && c.id ? `Key fingerprint ${c.id} — the same code appears on every computer that uses this key.` : '';
   $('cifraStatus').textContent = !c.existe ? 'Off.'
     : c.precisaSenha ? 'This account has encrypted files. Enter the password to open them on this computer.'
     : c.ligado ? '🔒 On: the next uploaded files are encrypted.' : 'Off for the next uploads (files already encrypted still open).';
 }
 const limpaSenhas = () => ['cifraSenha1', 'cifraSenha2', 'cifraSenhaDesbloq', 'cifraAtual', 'cifraNova1', 'cifraNova2'].forEach((id) => { $(id).value = ''; });
+$('btSalvarDedupe').onclick = async () => {
+  const r = await chamar($('btSalvarDedupe'), 'salvarOpcoes', { dedupe: $('optDedupe').checked, versoesMax: Number($('optVersoes').value) });
+  if (r) { toast('Duplicates and versions saved.'); carregarOpcoes(); }
+};
 $('btCifraLigar').onclick = async () => {
   if ($('cifraSenha1').value.length < 6) return toast('The password must be at least 6 characters.', true);
   if ($('cifraSenha1').value !== $('cifraSenha2').value) return toast('The two passwords are not the same.', true);
   if (!confirm('Write this password down somewhere safe. If you forget it, nobody can open the encrypted files. Turn on encryption?')) return;
   if (await chamar($('btCifraLigar'), 'cifraLigar', $('cifraSenha1').value)) { limpaSenhas(); toast('Encryption on.'); }
+};
+$('btKitRecuperacao').onclick = async () => {
+  if (!confirm('The recovery kit contains your key wrapped with your password. Anyone with the file AND the password can open the encrypted files. Save it somewhere safe?')) return;
+  if (await chamar($('btKitRecuperacao'), 'exportRecoveryKit')) toast('Recovery kit saved.');
 };
 $('btCifraDesbloq').onclick = async () => {
   if (await chamar($('btCifraDesbloq'), 'cifraDesbloquear', $('cifraSenhaDesbloq').value)) { limpaSenhas(); toast('Password accepted: the encrypted files open here now.'); }

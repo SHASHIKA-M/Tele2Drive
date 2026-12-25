@@ -1,6 +1,6 @@
 {
   "name": "tele2drive",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Tele2Drive - use Telegram as an unlimited drive on Windows",
   "main": "main.js",
   "author": "SHASHIKA-M",
@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-phase5-performance.js && node test/test-phase4-recovery.js && node test/test-account-profile-cleanup.js && node test/test-archives.js && node test/test-archive-controls.js && node test/test-archive-read-stats.js && node test/test-archives-integration.js && node test/test-remote-range.js && node test/test-floodwait-read.js && node test/test-webdav-abort.js && node test/test-webdav-range.js && node test/test-envio-cifra.js && node test/test-sync.js && node test/test-sync-filter.js && node test/test-upload-controls.js && node test/test-search-favorites.js && node test/test-integrity-recovery.js && node test/test-recycle-bin.js && node test/test-cache-age.js && node test/test-cache-integrity.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-thumbnail-scope.js && node test/test-icones.js && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-upload-rate-limit.js && node test/test-drive.js && node test/test-proxy.js && node test/test-app-lock.js && node test/test-busca-fuzzy.js",
+    "test": "node test/test-phase5-performance.js && node test/test-phase4-recovery.js && node test/test-account-profile-cleanup.js && node test/test-archives.js && node test/test-archive-controls.js && node test/test-archive-read-stats.js && node test/test-archives-integration.js && node test/test-remote-range.js && node test/test-floodwait-read.js && node test/test-webdav-abort.js && node test/test-webdav-range.js && node test/test-envio-cifra.js && node test/test-sync.js && node test/test-sync-filter.js && node test/test-upload-controls.js && node test/test-search-favorites.js && node test/test-integrity-recovery.js && node test/test-recycle-bin.js && node test/test-cache-age.js && node test/test-cache-integrity.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-thumbnail-scope.js && node test/test-icones.js && node test/test-parent-folder.js && node test/test-atualizacao.js && node test/test-upload-rate-limit.js && node test/test-drive.js && node test/test-proxy.js && node test/test-app-lock.js && node test/test-busca-fuzzy.js && node test/test-cifra-autenticada.js && node test/test-dedupe-versoes.js && node test/test-dedupe-upload.js",
     "test:ui": "electron build/verify-login-flow.js && electron build/verify-update-banner.js",
     "bench:read": "node --expose-gc test/bench-read-engine.js",
     "dist": "npm run dist:personal && npm run dist:public",
@@ -19,7 +19,7 @@
   "build": {
     "appId": "com.dimzfrantic.tele2drive",
     "productName": "Tele2Drive",
-    "copyright": "Copyright \u00a9 SHASHIKA-M \u00b7 Based on KINETIX-LAB",
+    "copyright": "Copyright © SHASHIKA-M · Based on KINETIX-LAB",
     "files": [
       "main.js",
       "preload.js",

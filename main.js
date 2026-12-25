@@ -590,6 +590,9 @@ ipcMain.handle('pauseUploads', wrap(() => engine.pauseUploads()));
 ipcMain.handle('resumeUploads', wrap(() => engine.resumeUploads()));
 ipcMain.handle('cancelUpload', wrap((id) => engine.cancelUpload(id)));
 ipcMain.handle('searchFiles', wrap((o) => engine.searchFiles(o)));
+ipcMain.handle('versions', wrap((p) => engine.versions(p)));
+ipcMain.handle('restoreVersion', wrap((p, at) => engine.restoreVersion(p, at)));
+ipcMain.handle('deleteVersion', wrap((p, at) => engine.deleteVersion(p, at)));
 ipcMain.handle('setFavorite', wrap((p, favorite) => engine.setFavorite(p, favorite)));
 ipcMain.handle('openDriveFile', wrap((p) => shell.openPath(engine.driveFilePath(p))));
 ipcMain.handle('archiveCenter', wrap(() => engine.archiveCenter()));
@@ -677,6 +680,20 @@ ipcMain.handle('importIndexBackup', wrap(async () => {
   return engine.importIndexBackup(data);
 }));
 ipcMain.handle('verifyIntegrity', wrap(() => engine.verifyIntegrity()));
+ipcMain.handle('exportRecoveryKit', wrap(async () => {
+  // Recovery kit = the wrapped master key (already password-protected) plus account-free metadata.
+  // It never contains the master key in clear: restoring it still requires the encryption password.
+  const kit = engine.recoveryKit();
+  if (!kit) return false;
+  const r = await dialog.showSaveDialog(win, { title: 'Save Tele2Drive encryption recovery kit', defaultPath: 'Tele2Drive-recovery-kit.json', filters: [{ name: 'Recovery kit', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return false;
+  const tmp = r.filePath + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(kit, null, 2));
+  fs.renameSync(tmp, r.filePath);
+  engine.log('Encryption recovery kit saved (wrapped key only, password still required).');
+  return true;
+}));
+
 ipcMain.handle('exportDiagnostics', wrap(async () => {
   const r = await dialog.showSaveDialog(win, { title: 'Export Tele2Drive diagnostics', defaultPath: 'Tele2Drive-diagnostics.json', filters: [{ name: 'JSON report', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return false;
@@ -720,6 +737,8 @@ ipcMain.handle('opcoes', wrap(() => ({
   cachePreviasMB: engine._limitePrevias(),
   cacheMaxAgeDays: engine._cacheMaxAgeDays(),
   recycleBinDays: Math.max(1, Math.min(365, Number(config.recycleBinDays) || 30)),
+  dedupe: engine._dedupeAtivo(),
+  versoesMax: engine._versoesMax(),
   transferNotifications: config.transferNotifications === true,
   theme: config.theme === 'light' ? 'light' : 'dark',
   language: config.language === 'si' ? 'si' : 'en',
@@ -757,6 +776,8 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
     targetConfig.recycleBinDays = Math.max(1, Math.min(365, Number(o.recycleBinDays) || 30));
     await targetEngine.purgeTrash();
   }
+  if ('dedupe' in o) targetEngine.setDedupe(o.dedupe);
+  if ('versoesMax' in o) targetEngine.setVersoesMax(o.versoesMax);
   if ('transferNotifications' in o) targetConfig.transferNotifications = !!o.transferNotifications;
   if ('theme' in o) targetConfig.theme = o.theme === 'light' ? 'light' : 'dark';
   if ('language' in o) targetConfig.language = o.language === 'si' ? 'si' : 'en';
