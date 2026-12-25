@@ -52,6 +52,7 @@ No production release should be distributed until the gates below are completed.
 
 - [x] Added Android tests for tampered ciphertext/authentication tags, malformed vault fields, and AES-CTR counter-wrap ranges.
 - [x] CI unit tests, lint, debug APK assembly, and artifact upload pass ([run 51773138044](https://github.com/SHASHIKA-M/Tele2Drive/actions/runs/51773138044)).
+- [x] Added Unicode NFC password, key-rotation, wrong-old-password, and malformed/missing vault-field regression coverage; interrupted-write and device validation remain open. Strict CI run 51793418181 passed unit tests, debug/release assembly, lint, and artifact upload.
 - [ ] Complete physical-device and end-to-end Windows ↔ Android interoperability validation.
 
 ## Phase 3 — Make Telegram sessions and synchronization reliable
