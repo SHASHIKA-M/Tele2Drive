@@ -55,6 +55,11 @@ No production release should be distributed until the gates below are completed.
 
 ## Phase 3 — Make Telegram sessions and synchronization reliable
 
+### Phase 3 progress
+
+- [x] Fixed snapshot merges so local and remote tombstones prevent resurrection and newer recreations clear stale tombstones.
+- [x] Added regression tests for both tombstone directions and zero-timestamp items; CI run 51773745706 passed unit tests, lint, debug APK assembly, and artifact upload.
+- [ ] Validate bounded backfill cursor behavior without skipping messages when the scan limit is reached.
 - [ ] Validate phone, login-code, 2FA, and email verification flows on emulator and physical devices.
 - [ ] Persist and restore TDLib sessions securely; handle logout, reauthentication, and expired sessions.
 - [ ] Test channel discovery, pinned/recent index loading, incremental scans, and index rollback protection.
