@@ -1,5 +1,6 @@
 package com.shashika.tele2drive.android.drive;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
@@ -10,6 +11,15 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public final class DriveIndexTest {
+    private static boolean hasRecycleBinEntry(DriveIndex index, String id) {
+        JSONArray bin = index.recycleBin();
+        for (int i = 0; i < bin.length(); i++) {
+            JSONObject entry = bin.optJSONObject(i);
+            if (entry != null && id.equals(entry.optString("id"))) return true;
+        }
+        return false;
+    }
+
     private String desktopFixture() {
         return "{\"app\":\"xerife-teledisco\",\"version\":1,\"rev\":7,\"savedAt\":99,"
                 + "\"nodes\":[{\"path\":\"/\",\"type\":\"dir\",\"mtime\":1,\"ctime\":1},"
@@ -114,6 +124,30 @@ public final class DriveIndexTest {
         DriveIndex local = DriveIndex.empty().withMainChannelFile("zero.txt", 1, 0, 0);
         DriveIndex merged = DriveIndex.mergeSnapshots(local, DriveIndex.empty());
         assertNotNull(merged.get("/zero.txt"));
+    }
+
+    @Test public void recycleBinEntriesMergeAcrossSnapshots() throws Exception {
+        DriveIndex local = DriveIndex.empty().withMainChannelFile("local.txt", 1, 1, 100);
+        DriveIndex.RecycleResult localTrash = local.moveToRecycleBin("/local.txt");
+        DriveIndex remote = DriveIndex.empty().withMainChannelFile("remote.txt", 2, 1, 100);
+        DriveIndex.RecycleResult remoteTrash = remote.moveToRecycleBin("/remote.txt");
+
+        DriveIndex merged = DriveIndex.mergeSnapshots(localTrash.index, remoteTrash.index);
+        assertEquals(2, merged.recycleBin().length());
+        assertTrue(hasRecycleBinEntry(merged, localTrash.id));
+        assertTrue(hasRecycleBinEntry(merged, remoteTrash.id));
+    }
+
+    @Test public void restoredItemSurvivesMergeWithStaleRemoteSnapshot() throws Exception {
+        DriveIndex original = DriveIndex.empty().withMainChannelFile("stale.txt", 3, 1, 100);
+        DriveIndex.RecycleResult trash = original.moveToRecycleBin("/stale.txt");
+        DriveIndex staleRemote = trash.index;
+        DriveIndex restored = staleRemote.restoreFromRecycleBin(trash.id);
+
+        DriveIndex merged = DriveIndex.mergeSnapshots(restored, staleRemote);
+        assertNotNull(merged.get("/stale.txt"));
+        assertEquals(0, merged.recycleBin().length());
+        assertTrue(merged.metadata().optJSONObject("recycleBinRemoved").has(trash.id));
     }
 
     @Test public void incompleteBackfillAndPendingUploadDoNotAdvanceCursor() throws Exception {

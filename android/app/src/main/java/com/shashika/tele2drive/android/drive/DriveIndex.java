@@ -130,6 +130,7 @@ public final class DriveIndex {
         if (found < 0 || entry == null) throw new IllegalArgumentException("That Recycle Bin item is no longer available.");
         String originalPath = normalizePath(entry.optString("path", ""));
         String rootPath = uniquePath(originalPath, byPath);
+        long restoredAt = Math.max(System.currentTimeMillis(), entry.optLong("deletedAt", 0) + 1);
         JSONArray nodes = entry.optJSONArray("nodes");
         if (nodes == null || nodes.length() == 0) throw new JSONException("Recycle Bin entry has no recoverable file data.");
         List<JSONObject> ordered = new ArrayList<>();
@@ -144,7 +145,6 @@ public final class DriveIndex {
         JSONObject tombstones = meta.optJSONObject("tombstones");
         for (JSONObject node : ordered) {
             String oldPath = normalizePath(node.optString("path", ""));
-            if (tombstones != null) tombstones.remove(oldPath.toLowerCase(Locale.ROOT));
             String target;
             if (oldPath.equalsIgnoreCase(originalPath)) target = rootPath;
             else {
@@ -152,15 +152,19 @@ public final class DriveIndex {
                 if (parent == null) parent = rootPath;
                 target = uniquePath(parent + "/" + oldPath.substring(oldPath.lastIndexOf('/') + 1), restored);
             }
+            long originalModifiedAt = node.optLong("mtime", 0);
+            long createdAt = node.optLong("ctime", originalModifiedAt);
+            long restoredModifiedAt = Math.max(restoredAt, originalModifiedAt);
             node.put("path", target);
+            node.put("mtime", restoredModifiedAt);
+            if (tombstones != null) tombstones.remove(target.toLowerCase(Locale.ROOT));
             String type = node.optString("type", "file");
             boolean directory = type.equals("dir");
             List<DriveItem.Part> parts = directory ? Collections.emptyList() : readParts(node.optJSONArray("parts"));
             String hash = node.optString("sha256", null);
             if (hash != null && !hash.matches("(?i)[a-f0-9]{64}")) hash = null;
             DriveItem restoredItem = new DriveItem(target, target.substring(target.lastIndexOf('/') + 1), directory,
-                    node.optLong("size", 0), node.optLong("mtime", 0), node.optLong("ctime", node.optLong("mtime", 0)),
-                    hash, parts, node);
+                    node.optLong("size", 0), restoredModifiedAt, createdAt, hash, parts, node);
             restored.put(target.toLowerCase(Locale.ROOT), restoredItem);
             remapped.put(oldPath.toLowerCase(Locale.ROOT), target);
         }
@@ -441,6 +445,7 @@ public final class DriveIndex {
                 if (!result.has(key)) try { result.put(key, local.get(key)); } catch (JSONException ignored) { }
             }
         }
+        mergeRecycleBinMetadata(result, local, remote);
         long cursor = Math.max(local == null ? 0 : local.optLong("mainChannelLastId", 0), remote == null ? 0 : remote.optLong("mainChannelLastId", 0));
         try { if (cursor > 0) result.put("mainChannelLastId", cursor); } catch (JSONException ignored) { }
         JSONObject tombs = new JSONObject();
@@ -453,6 +458,42 @@ public final class DriveIndex {
             try { result.put("cifra", DriveItem.copy(localVault)); } catch (JSONException ignored) { }
         return result;
     }
+    private static void mergeRecycleBinMetadata(JSONObject result, JSONObject local, JSONObject remote) {
+        JSONObject removed = new JSONObject();
+        mergeTombstones(removed, remote == null ? null : remote.optJSONObject("recycleBinRemoved"));
+        mergeTombstones(removed, local == null ? null : local.optJSONObject("recycleBinRemoved"));
+        Map<String, JSONObject> entries = new LinkedHashMap<>();
+        addRecycleBinEntries(entries, remote == null ? null : remote.optJSONArray("recycleBin"));
+        addRecycleBinEntries(entries, local == null ? null : local.optJSONArray("recycleBin"));
+        JSONArray bin = new JSONArray();
+        for (JSONObject entry : entries.values()) {
+            String id = entry.optString("id", "");
+            long deletedAt = entry.optLong("deletedAt", 0);
+            long removedAt = id.isEmpty() ? 0 : removed.optLong(id, 0);
+            // A removal marker wins over an older trash entry when a stale snapshot arrives.
+            if (removedAt == 0 || removedAt < deletedAt) bin.put(DriveItem.copy(entry));
+        }
+        try {
+            if (bin.length() > 0) result.put("recycleBin", bin); else result.remove("recycleBin");
+            if (removed.length() > 0) result.put("recycleBinRemoved", removed); else result.remove("recycleBinRemoved");
+        } catch (JSONException ignored) { }
+    }
+
+    private static void addRecycleBinEntries(Map<String, JSONObject> entries, JSONArray source) {
+        if (source == null) return;
+        for (int i = 0; i < source.length(); i++) {
+            JSONObject item = source.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("id", "");
+            // Keep malformed entries without IDs instead of collapsing them into one another.
+            String key = id.isEmpty() ? "\u0000anonymous-" + entries.size() : id;
+            JSONObject old = entries.get(key);
+            if (old == null || item.optLong("deletedAt", 0) > old.optLong("deletedAt", 0)) {
+                entries.put(key, DriveItem.copy(item));
+            }
+        }
+    }
+
     private static void mergeTombstones(JSONObject out, JSONObject source) {
         if (source == null) return;
         JSONArray names = source.names(); if (names == null) return;
