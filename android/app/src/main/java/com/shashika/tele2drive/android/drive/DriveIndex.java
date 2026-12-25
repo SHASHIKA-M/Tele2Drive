@@ -487,7 +487,7 @@ public final class DriveIndex {
         if (tombs.length() > 0) try { result.put("tombstones", tombs); } catch (JSONException ignored) { }
         JSONObject localVault = local == null ? null : local.optJSONObject("cifra");
         JSONObject remoteVault = remote == null ? null : remote.optJSONObject("cifra");
-        if (localVault != null && (remoteVault == null || localVault.optLong("at", 0) > remoteVault.optLong("at", 0)))
+        if (localVault != null && (remoteVault == null || localVault.optLong("at", 0) >= remoteVault.optLong("at", 0)))
             try { result.put("cifra", DriveItem.copy(localVault)); } catch (JSONException ignored) { }
         return result;
     }

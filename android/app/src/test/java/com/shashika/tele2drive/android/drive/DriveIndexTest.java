@@ -1,5 +1,7 @@
 package com.shashika.tele2drive.android.drive;
 
+import com.shashika.tele2drive.android.security.FileKeyVault;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -124,6 +126,22 @@ public final class DriveIndexTest {
         DriveIndex local = DriveIndex.empty().withMainChannelFile("zero.txt", 1, 0, 0);
         DriveIndex merged = DriveIndex.mergeSnapshots(local, DriveIndex.empty());
         assertNotNull(merged.get("/zero.txt"));
+    }
+
+    @Test public void mergeKeepsNewestEncryptionVaultAndDesktopTieBreaker() throws Exception {
+        FileKeyVault oldVault = new FileKeyVault(1, "old-vault", "sal", "iv", "chave", "tag", 10);
+        FileKeyVault newVault = new FileKeyVault(1, "new-vault", "sal", "iv", "chave", "tag", 20);
+        DriveIndex oldIndex = DriveIndex.empty().withEncryptionVault(oldVault);
+        DriveIndex newIndex = DriveIndex.empty().withEncryptionVault(newVault);
+        assertEquals("new-vault", DriveIndex.mergeSnapshots(oldIndex, newIndex).encryptionVault().id);
+        assertEquals("new-vault", DriveIndex.mergeSnapshots(newIndex, oldIndex).encryptionVault().id);
+
+        FileKeyVault localTie = new FileKeyVault(1, "local-tie", "sal", "iv", "chave", "tag", 20);
+        FileKeyVault remoteTie = new FileKeyVault(1, "remote-tie", "sal", "iv", "chave", "tag", 20);
+        DriveIndex merged = DriveIndex.mergeSnapshots(
+                DriveIndex.empty().withEncryptionVault(localTie),
+                DriveIndex.empty().withEncryptionVault(remoteTie));
+        assertEquals("local-tie", merged.encryptionVault().id);
     }
 
     @Test public void mergeSyncMetadataKeepsNewestChatAndHighestCursor() throws Exception {
