@@ -218,7 +218,7 @@ async function quitApp() {
   const busy = [...accountProfiles.values()].some((p) => p.engine && p.engine.server
     && [...p.engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo'));
   if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish: just copy them again later.' });
+    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Wait', 'Quit anyway'], defaultId: 0, cancelId: 0, title: 'Upload in progress', message: 'Files are being sent to Telegram right now. If you quit, those copies are interrupted and Windows will warn that they did not finish. Interrupting an upload can leave an uncertain Telegram result; check your previous uploads in Telegram before copying any file again.' });
     if (r.response === 0) return;
   }
   quitting = true;
@@ -337,9 +337,12 @@ function createAccountProfile(id, profileConfig, profileDir, profileConfigFile) 
     log: (line) => { console.log(`[${id}] ${line}`); registrar(`[${id}] ${line}`); },
     onState: () => { sendActiveState(); },
     onTransfer: (info) => {
-      if (profile.config.transferNotifications !== true || info.cancelled || !Notification.isSupported()) return;
+      if (profile.config.transferNotifications !== true || (info.cancelled && !info.requiresUserAction) || !Notification.isSupported()) return;
       const name = accountLabel(profile, [...accountProfiles.values()].indexOf(profile));
-      new Notification({ title: info.success ? `Tele2Drive · ${name}` : `Tele2Drive upload failed · ${name}`, body: info.success ? `${info.name} uploaded.` : `${info.name}: ${info.error || 'upload failed'}` }).show();
+      new Notification({
+        title: info.success ? `Tele2Drive · ${name}` : info.requiresUserAction ? `Tele2Drive verification required · ${name}` : `Tele2Drive upload failed · ${name}`,
+        body: info.success ? `${info.name} uploaded.` : info.requiresUserAction ? `${info.name}: verify the Telegram channel before retrying; automatic replay is disabled and cleanup may be incomplete.` : `${info.name}: ${info.error || 'upload failed'}`,
+      }).show();
     },
   });
   profile.engine = profileEngine;

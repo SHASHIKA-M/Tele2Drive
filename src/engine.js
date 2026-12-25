@@ -798,7 +798,30 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, uploadStarted: (info) => this.operationJournal.beginUpload(info), transferencia: (info) => { this.operationJournal.finish(info.id, !!info.success, { cancelled: !!info.cancelled }); this.onTransfer(info); }, aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, uploadStarted: (info) => this.operationJournal.beginUpload(info), transferencia: (info) => {
+        let journalError = null;
+        try {
+          if (info.requiresUserAction) {
+            if (!this.operationJournal.requiresUserAction(info.id, 'Telegram upload may have completed; verify the channel before retrying.')) {
+              throw new Error('Could not record the uncertain Telegram upload outcome.');
+            }
+          } else this.operationJournal.finish(info.id, !!info.success, { cancelled: !!info.cancelled });
+        } catch (e) {
+          journalError = e;
+          this.log('Could not persist Telegram upload outcome:', e.message);
+        }
+        // Keep the user informed even when the journal cannot make its transition.
+        // The journal remains fail-closed; a restart recovers the still-running entry.
+        const notification = journalError ? {
+          ...info,
+          success: false,
+          requiresUserAction: true,
+          error: 'The upload outcome could not be recorded; verify the Telegram channel before retrying.',
+        } : info;
+        try { this.onTransfer(notification); }
+        catch (e) { this.log('Transfer notification failed:', e.message); }
+        if (journalError) throw journalError;
+      }, aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
 
     });
     await this.server.listen(0);

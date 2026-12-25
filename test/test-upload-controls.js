@@ -38,7 +38,7 @@ const requestPut = (port, name, data) => new Promise((resolve, reject) => {
       },
       async deleteMessages() {},
     };
-    const server = new DriveServer({ index, storage, token: 't', log: () => {}, ganchos: { uploadStarted: (e) => { if (journalWriteFails) throw new Error('simulated journal disk error'); journalEvents.push({ id: e.id, state: 'Running' }); }, transferencia: (e) => { transferEvents.push(e); const op = journalEvents.find((x) => x.id === e.id); if (op) op.state = e.success ? 'Completed' : (e.cancelled ? 'Cancelled' : 'Failed'); } } });
+    const server = new DriveServer({ index, storage, token: 't', log: () => {}, ganchos: { uploadStarted: (e) => { if (journalWriteFails) throw new Error('simulated journal disk error'); journalEvents.push({ id: e.id, state: 'Running' }); }, transferencia: (e) => { transferEvents.push(e); const op = journalEvents.find((x) => x.id === e.id); if (op) op.state = e.requiresUserAction ? 'RequiresUserAction' : (e.success ? 'Completed' : (e.cancelled ? 'Cancelled' : 'Failed')); } } });
     const port = await server.listen(0);
 
     server.pauseUploads();

@@ -44,11 +44,13 @@ class DriveServer {
    * @param {object} o.storage  backend com uploadFile/readRange/deleteMessages
    * @param {string} [o.tmpDir] (não usado: o envio é direto, sem arquivo temporário)
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
+   * @param {number} [o.partSize=PART_SIZE] multipart size; defaults to the Telegram-safe production value
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, partSize = PART_SIZE }) {
     this.index = index;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
+    this.partSize = Number.isSafeInteger(partSize) && partSize > 0 ? partSize : PART_SIZE;
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
@@ -606,20 +608,25 @@ class DriveServer {
     const name = baseOf(p);
     const cl = req.headers['content-length'];
     const total = cl !== undefined && /^\d+$/.test(cl) ? Number(cl) : null;
-    const nPartes = total !== null ? Math.max(1, Math.ceil(total / PART_SIZE)) : null;
+    const nPartes = total !== null ? Math.max(1, Math.ceil(total / this.partSize)) : null;
     const chave = this.ganchos.chaveCifra ? this.ganchos.chaveCifra() : null;
     const parts = [];
       const t = this._track('queued', name, total || 0, req);
       t.metricKind = 'write';
       let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0, slot = false;
+      let channelOutcomeUncertain = false, sendOutcomeUncertain = false, cancelOutcomeUncertain = false;
     const contentHash = crypto.createHash('sha256');
     try {
       if (this.ganchos.uploadStarted) this.ganchos.uploadStarted({ id: t.id, name, size: total });
       await this._acquireUpload(t); slot = true;
-      ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
+      if (this.ganchos.canalPara) {
+        channelOutcomeUncertain = true;
+        ref = await this.ganchos.canalPara(p);
+        channelOutcomeUncertain = false;
+      }
       const abrir = () => {
         const i = parts.length;
-        const tam = total !== null ? Math.min(PART_SIZE, total - i * PART_SIZE) : null;
+        const tam = total !== null ? Math.min(this.partSize, total - i * this.partSize) : null;
         const multi = nPartes === null ? null : nPartes > 1;
         const nomeTg = chave ? `${crypto.randomBytes(8).toString('hex')}.tdc` : (multi || (multi === null && i > 0) ? `${name}.parte${String(i + 1).padStart(3, '0')}` : name);
         envio = this.storage.novoEnvio({ nome: nomeTg, tamanho: tam, ref, cifrar: chave, onProgress: (n) => { this._recordUploadProgress(t, enviadoAntes + n); if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); } } });
@@ -628,12 +635,14 @@ class DriveServer {
       const fechar = async () => {
         const i = parts.length;
         const caption = chave ? '🔒 Tele2Drive (encrypted file)' : `📁 ${p}${nPartes > 1 || (nPartes === null && i > 0) ? ` (part ${i + 1}${nPartes ? '/' + nPartes : ''})` : ''}`;
+        sendOutcomeUncertain = true;
         const r = await envio.concluir(caption);
         enviadoAntes += r.size;
         const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
         if (r.cx) x.cx = r.cx;
         parts.push(x);
         envio = null;
+        sendOutcomeUncertain = false;
       };
       let fim = false;
       req.on('aborted', () => { fim = true; });
@@ -645,11 +654,11 @@ class DriveServer {
           await this._waitUploads(t);
           if (t.cancelled || req.destroyed) throw new Error('Upload cancelled');
           if (!envio) abrir();
-          const take = Math.min(chunk.length, PART_SIZE - noEnvio);
+          const take = Math.min(chunk.length, this.partSize - noEnvio);
           await envio.escrever(chunk.subarray(0, take));
           noEnvio += take;
           chunk = chunk.subarray(take);
-          if (noEnvio >= PART_SIZE) await fechar();
+          if (noEnvio >= this.partSize) await fechar();
         }
       }
       if (fim || req.aborted) throw new Error('Upload cancelled');
@@ -659,9 +668,22 @@ class DriveServer {
     } catch (e) {
       t.failed = !t.cancelled && e.message !== 'Upload cancelled';
       if (!t.cancelled && e.message !== 'Upload cancelled') this.uploadFailures++;
-      if (envio) envio.cancelar();
-      // Remove Telegram parts created by this failed PUT before returning; keep the failure visible if cleanup also fails.
-      if (parts.length) {
+      if (envio) {
+        try { await envio.cancelar(); }
+        catch (cancelError) {
+          cancelOutcomeUncertain = true;
+          this.log('Could not cancel Telegram upload envelope; its remote outcome requires verification:', cancelError.message);
+        }
+      }
+      let requiresUserAction = channelOutcomeUncertain || sendOutcomeUncertain || cancelOutcomeUncertain;
+      // Only delete parts whose outcomes are known and which belong to a
+      // Tele2Drive channel. Telegram deliberately ignores non-channel deletion;
+      // treating that no-op as success could make a retry duplicate remote data.
+      const canDeleteConfirmedParts = parts.every((x) => !x.chat || (x.chat.type === 'channel' && x.dono));
+      if (!requiresUserAction && parts.length && !canDeleteConfirmedParts) {
+        requiresUserAction = true;
+        this.log('Partial Telegram upload is outside a Tele2Drive channel; preserving parts for verification.');
+      } else if (!requiresUserAction && parts.length) {
         const cleanup = Promise.resolve().then(() => this.storage.deleteMessages(parts.map((x) => x.msgId), ref)).then(() => 'done', (cleanupError) => {
           this.uploadCleanupErrors++;
           this.log('Could not clean up partial Telegram upload:', cleanupError.message);
@@ -674,22 +696,51 @@ class DriveServer {
           this.uploadCleanupErrors++;
           this.log('Partial Telegram upload cleanup is still pending after 10 seconds.');
         }
+        if (cleanupResult !== 'done') requiresUserAction = true;
       }
       if (slot) this._releaseUpload();
       this._untrack(t);
-      if (this.ganchos.transferencia) { try { this.ganchos.transferencia({ id: t.id, success: false, cancelled: !!t.cancelled, name, error: e.message }); } catch {} }
+      // A hook may persist the terminal journal state. Never hide its failure:
+      // a swallowed error could leave the on-disk operation stuck in Running.
+      if (this.ganchos.transferencia) {
+        this.ganchos.transferencia({ id: t.id, success: false, cancelled: !!t.cancelled, name, error: e.message, requiresUserAction });
+      }
       throw e;
     }
     if (slot) this._releaseUpload();
-    this._untrack(t);
 
     // grava no índice e apaga a versão antiga (se ninguém mais usa)
-    const size = parts.reduce((a, x) => a + x.size, 0);
-    const sha256 = contentHash.digest('hex');
-    const old = this.index.putFile(p, { size, parts, sha256 });
+    let old, size;
+    try {
+      size = parts.reduce((a, x) => a + x.size, 0);
+      const sha256 = contentHash.digest('hex');
+      old = this.index.putFile(p, { size, parts, sha256 });
+    } catch (e) {
+      t.failed = !t.cancelled;
+      if (!t.cancelled) this.uploadFailures++;
+      this._untrack(t);
+      if (this.ganchos.transferencia) {
+        this.ganchos.transferencia({ id: t.id, success: false, cancelled: !!t.cancelled, name, error: e.message, requiresUserAction: parts.length > 0 });
+      }
+      throw e;
+    }
     const seg = Math.max((Date.now() - t.started) / 1000, 0.1);
     this.log(`Sent to Telegram: ${p} (${(size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s${chave ? ', encrypted' : ''})`);
-    if (this.ganchos.transferencia) { try { this.ganchos.transferencia({ id: t.id, success: true, name, size }); } catch {} }
+    let transferError = null;
+    if (this.ganchos.transferencia) {
+      try { this.ganchos.transferencia({ id: t.id, success: true, name, size }); }
+      catch (e) { transferError = e; }
+    }
+    if (transferError) {
+      // The index commit has already been applied, but its terminal journal
+      // transition may not have been persisted. Fail the request and retain the remote parts for
+      // verification instead of reporting a durable success or deleting them.
+      t.failed = !t.cancelled;
+      if (!t.cancelled) this.uploadFailures++;
+      this._untrack(t);
+      throw transferError;
+    }
+    this._untrack(t);
     await this._deleteOrphans(old, this.carenciaApagar);
     res.writeHead(existing ? 204 : 201);
     res.end();

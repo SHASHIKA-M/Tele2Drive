@@ -170,7 +170,7 @@ function renderRecovery(s) {
     `Last sync: ${d.lastSync ? quando(d.lastSync) : 'never'}`,
     `Measured health: account ${d.health?.account || 'unknown'} · Telegram transport ${d.health?.telegramTransport || 'not measured'} · WebDAV ${d.health?.webdav || 'not started'} · mount OS accessibility ${d.health?.driveMount?.osAccessibility || 'not probed'} · index ${d.health?.index || 'unknown'}`,
     `Recovery: ${d.health?.reconnectAttempts || 0} current reconnect attempt(s) · last Telegram success ${d.health?.lastTelegramSuccessAt ? quando(d.health.lastTelegramSuccessAt) : 'not observed this run'} · last error ${d.health?.lastTelegramErrorAt ? quando(d.health.lastTelegramErrorAt) + ` (${d.health.lastTelegramError || 'details unavailable'})` : 'none observed'}`,
-    `Persistent upload journal: ${d.operationJournal?.available === false ? `unavailable — ${d.operationJournal.warning || 'review required'}` : `${d.operationJournal?.count || 0} retained operation(s) · ${Object.entries(d.operationJournal?.counts || {}).map(([state, count]) => `${state} ${count}`).join(' · ') || 'no entries'}`} · interrupted writes require manual verification; never replayed automatically.`,
+    `Persistent upload journal: ${d.operationJournal?.available === false ? `unavailable — ${d.operationJournal.warning || 'review required'}` : `${d.operationJournal?.count || 0} retained operation(s) · ${Object.entries(d.operationJournal?.counts || {}).map(([state, count]) => `${state} ${count}`).join(' · ') || 'no entries'}`} · interrupted or uncertain writes require manual verification in Telegram; never replayed automatically.`,
   ];
   $('diagnostics').textContent = lines.join('\n');
   const check = s.integrityCheck;

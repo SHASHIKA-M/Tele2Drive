@@ -83,12 +83,31 @@ class OperationJournal {
     catch (e) { op.state = previousState; op.updatedAt = previousUpdatedAt; throw e; }
     return true;
   }
+  requiresUserAction(id, reason) {
+    if (this.loadError) throw new Error(this.loadError);
+    const op = this.operations.findLast ? this.operations.findLast((x) => x.id === String(id)) : [...this.operations].reverse().find((x) => x.id === String(id));
+    if (!op) return false;
+    if (op.state === 'RequiresUserAction') return true;
+    if (!['Pending', 'Running', 'Committing'].includes(op.state)) return false;
+    const previousState = op.state;
+    const previousUpdatedAt = op.updatedAt;
+    const previousReason = op.reason;
+    op.state = 'RequiresUserAction';
+    op.reason = reason || RECOVERY_REASON;
+    op.updatedAt = this.now();
+    try { this._save(); }
+    catch (e) {
+      op.state = previousState; op.updatedAt = previousUpdatedAt; op.reason = previousReason;
+      throw e;
+    }
+    return true;
+  }
   summary() {
     const counts = {}; for (const op of this.operations) counts[op.state] = (counts[op.state] || 0) + 1;
     let warning = this.loadError;
     if (!warning) {
-      const interrupted = this.operations.filter((op) => op.state === 'RequiresUserAction').length;
-      if (interrupted) warning = `${interrupted} interrupted upload${interrupted === 1 ? '' : 's'} ${interrupted === 1 ? 'requires' : 'require'} verification in Telegram before retrying.`;
+      const recoveryRequired = this.operations.filter((op) => op.state === 'RequiresUserAction').length;
+      if (recoveryRequired) warning = `${recoveryRequired} upload${recoveryRequired === 1 ? '' : 's'} ${recoveryRequired === 1 ? 'requires' : 'require'} verification in Telegram before retrying.`;
     }
     return { count: this.operations.length, counts, available: !this.loadError, warning, recent: this.operations.slice(-20).map(({ id, type, name, size, state, createdAt, updatedAt, reason }) => ({ id, type, name, size, state, createdAt, updatedAt, ...(reason ? { reason } : {}) })) };
   }
