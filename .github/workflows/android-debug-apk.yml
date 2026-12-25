@@ -45,7 +45,14 @@ jobs:
 
       - name: Collect checksums for new Android test dependencies
         working-directory: android
-        run: gradle --no-daemon --console=plain --write-verification-metadata sha256 :app:testDebugUnitTest
+        run: |
+          set +e
+          gradle --no-daemon --console=plain --write-verification-metadata sha256 :app:testDebugUnitTest 2>&1 | tee checksum.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            tail -n 100 checksum.log | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
 
       - name: Run Android unit tests
         working-directory: android
