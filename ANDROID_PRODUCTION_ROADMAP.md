@@ -62,7 +62,8 @@ No production release should be distributed until the gates below are completed.
 - [x] Made bounded backfill cursor loss-safe: incomplete passes leave the cursor unchanged and only newly indexed files consume the per-pass budget. CI run 51774510933 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [ ] Validate large-channel backfill and cursor behavior on an emulator or physical device.
 - [ ] Validate phone, login-code, 2FA, and email verification flows on emulator and physical devices.
-- [ ] Persist and restore TDLib sessions securely; handle logout, reauthentication, and expired sessions.
+- [x] Made TDLib database-key creation synchronized and durable before client startup; CI run 51775015399 passed unit tests, lint, debug APK assembly, and artifact upload.
+- [ ] Validate TDLib session restore, logout, reauthentication, and expired sessions on a physical device.
 - [ ] Test channel discovery, pinned/recent index loading, incremental scans, and index rollback protection.
 - [ ] Define conflict resolution for concurrent Windows and Android edits.
 - [ ] Add offline, network-change, rate-limit, and Telegram reconnect handling.
