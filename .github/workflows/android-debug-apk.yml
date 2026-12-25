@@ -48,10 +48,18 @@ jobs:
         # The repo pins the production TDLib AAR; test-only transitive artifacts are not yet checksummed.
         run: |
           set +e
-          gradle --no-daemon --console=plain --dependency-verification=off :app:testDebugUnitTest 2>&1 | tee test.log
-          status=${PIPESTATUS[0]}
+          gradle --no-daemon --console=plain --stacktrace --info --dependency-verification=off :app:testDebugUnitTest > test.log 2>&1
+          status=$?
           if [ "$status" -ne 0 ]; then
-            tail -n 100 test.log | while IFS= read -r line; do echo "::error::$line"; done
+            {
+              echo '### Android test failure diagnostics'
+              echo '```text'
+              grep -E -i 'FAILURE:|What went wrong|Caused by:|Execution failed|error:|Exception|Could not|Unsupported|BUILD FAILED|failing tests|daemon.*(disappear|stop|exit)' test.log | tail -n 60 || true
+              echo '--- Gradle daemon tail ---'
+              for f in "$HOME"/.gradle/daemon/8.9/daemon-*.out.log; do [ -f "$f" ] && tail -n 40 "$f"; done
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            grep -E -i 'FAILURE:|What went wrong|Caused by:|Execution failed|error:|Exception|Could not|Unsupported|BUILD FAILED|failing tests|daemon.*(disappear|stop|exit)' test.log | tail -n 60 | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit "$status"
 
