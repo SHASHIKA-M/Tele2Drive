@@ -158,7 +158,7 @@ It ships with the installer. Without it the app falls back to the native Windows
 
 ## Android companion (starter)
 
-A separate native Android project is in [`android/`](android/). Early source now includes TDLib sign-in, Android Keystore-encrypted settings, main-channel discovery/index loading, Telegram file transfers, and a read-only DocumentsUI provider bridge. It has not yet been compiled or tested on a device; see [`android/README.md`](android/README.md) for current limitations and build instructions. Android cannot mount a Windows-style drive letter, so Android file access uses the system file picker.
+A separate native Android project is in [`android/`](android/). It includes TDLib sign-in, Android Keystore-encrypted settings, main-channel discovery/index loading, Telegram file transfers, and a read-only DocumentsUI provider bridge. GitHub Actions successfully builds a debug APK artifact, but sign-in, channel access, and transfers have not been tested on an Android device; see [`android/README.md`](android/README.md) for limitations and build instructions. Android cannot mount a Windows-style drive letter, so Android file access uses the system file picker.
 
 ## Build from source
 

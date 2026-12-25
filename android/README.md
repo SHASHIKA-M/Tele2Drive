@@ -10,7 +10,7 @@ This is a separate native Android app; it does not package the Windows Electron 
 - Local file selection and upload to the main storage channel. Desktop Tele2Drive's main-channel scanner can import those uploads on its next sync.
 - A GitHub Actions workflow for producing a debug APK artifact.
 
-**This is not yet a verified release APK.** The Android code has not been compiled or run on an emulator/device in this sandbox. Upload/download run in an in-app worker thread and are not yet durable foreground jobs; the DocumentsProvider is read-only; client-side encrypted files, editing-in-place, deletion, QR login, and release signing are not supported yet. Do not rely on this early build as the only copy of important files.
+**The current CI build is a debug APK, not a verified release.** GitHub Actions has successfully compiled the app and published the `tele2drive-android-debug-apk` artifact; the source has not yet been exercised on an emulator or real Android device, so Telegram sign-in, channel discovery, and file transfers still need real-device validation. Upload/download run in an in-app worker thread and are not durable foreground jobs; the DocumentsProvider is read-only; client-side encrypted files, editing-in-place, deletion, QR login, and release signing are not supported yet. Do not rely on this early build as the only copy of important files.
 
 ## Build prerequisites
 
