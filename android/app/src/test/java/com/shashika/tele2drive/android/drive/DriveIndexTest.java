@@ -79,4 +79,39 @@ public final class DriveIndexTest {
         assertNull(merged.get("/deleted.txt"));
         assertEquals(20, merged.mainChannelLastId);
     }
+
+    @Test public void localTombstonePreventsRemoteItemResurrection() throws Exception {
+        DriveIndex local = DriveIndex.empty().withMainChannelFile("deleted.txt", 12, 4, 100);
+        DriveIndex deleted = local.moveToRecycleBin("/deleted.txt").index;
+        DriveIndex remote = DriveIndex.empty().withMainChannelFile("deleted.txt", 12, 4, 100);
+        DriveIndex merged = DriveIndex.mergeSnapshots(deleted, remote);
+        assertNull(merged.get("/deleted.txt"));
+        assertTrue(merged.metadata().optJSONObject("tombstones").has("/deleted.txt"));
+    }
+
+    @Test public void newerRemoteRecreationClearsStaleLocalTombstone() throws Exception {
+        long now = System.currentTimeMillis();
+        DriveIndex local = DriveIndex.empty().withMainChannelFile("recreated.txt", 12, 4, 100);
+        DriveIndex deleted = local.moveToRecycleBin("/recreated.txt").index;
+        DriveIndex remote = DriveIndex.empty().withMainChannelFile("recreated.txt", 13, 4, now + 10000);
+        DriveIndex merged = DriveIndex.mergeSnapshots(deleted, remote);
+        assertNotNull(merged.get("/recreated.txt"));
+        assertFalse(merged.metadata().has("tombstones"));
+    }
+
+    @Test public void newerLocalRecreationClearsStaleRemoteTombstone() throws Exception {
+        long now = System.currentTimeMillis();
+        DriveIndex remote = DriveIndex.empty().withMainChannelFile("recreated.txt", 12, 4, 100);
+        DriveIndex deletedRemote = remote.moveToRecycleBin("/recreated.txt").index;
+        DriveIndex local = DriveIndex.empty().withMainChannelFile("recreated.txt", 13, 4, now + 10000);
+        DriveIndex merged = DriveIndex.mergeSnapshots(local, deletedRemote);
+        assertNotNull(merged.get("/recreated.txt"));
+        assertFalse(merged.metadata().has("tombstones"));
+    }
+
+    @Test public void zeroTimestampItemSurvivesMergeWithoutTombstone() throws Exception {
+        DriveIndex local = DriveIndex.empty().withMainChannelFile("zero.txt", 1, 0, 0);
+        DriveIndex merged = DriveIndex.mergeSnapshots(local, DriveIndex.empty());
+        assertNotNull(merged.get("/zero.txt"));
+    }
 }

@@ -276,7 +276,7 @@ public final class DriveIndex {
             DriveItem remoteItem = merged.get(entry.getKey());
             if (remoteItem == null) {
                 long tombAt = remoteTombs == null ? 0 : remoteTombs.optLong(entry.getKey(), 0);
-                if (tombAt >= Math.max(localItem.modifiedAt, localItem.createdAt)) continue;
+                if (tombAt > 0 && tombAt >= Math.max(localItem.modifiedAt, localItem.createdAt)) continue;
                 boolean duplicate = false;
                 for (DriveItem.Part part : localItem.parts) if (remoteMainMessages.contains(part.messageId)
                         && (part.channelType == null || part.channelType.isEmpty())) { duplicate = true; break; }
@@ -287,6 +287,28 @@ public final class DriveIndex {
             }
         }
         JSONObject meta = mergeMetadata(local.metadata, remote.metadata);
+        JSONObject mergedTombs = meta.optJSONObject("tombstones");
+        if (mergedTombs != null) {
+            for (Map.Entry<String, DriveItem> entry : new ArrayList<>(merged.entrySet())) {
+                String key = entry.getKey();
+                DriveItem item = entry.getValue();
+                long tombAt = mergedTombs.optLong(key, 0);
+                if (tombAt <= 0) continue;
+                long itemTime = Math.max(item.modifiedAt, item.createdAt);
+                if (tombAt >= itemTime) {
+                    merged.remove(key);
+                    changed = true;
+                } else {
+                    // A newer recreation wins over an older tombstone; do not resurrect it on the next merge.
+                    mergedTombs.remove(key);
+                    changed = true;
+                }
+            }
+            if (mergedTombs.length() == 0) meta.remove("tombstones");
+            else {
+                try { meta.put("tombstones", mergedTombs); } catch (JSONException ignored) { }
+            }
+        }
         long cursor = Math.max(local.mainChannelLastId, remote.mainChannelLastId);
         int rev = Math.max(local.revision, remote.revision) + (changed ? 1 : 0);
         JSONObject root = remote.revision >= local.revision ? remote.sourceRoot : local.sourceRoot;
