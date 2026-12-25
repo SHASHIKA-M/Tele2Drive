@@ -30,7 +30,7 @@ public final class DriveBackfillTest {
         DriveBackfill.Result second = DriveBackfill.scan(history, remote, first.index, 2, 2);
         assertFalse(second.scanComplete);
         assertEquals(0L, second.index.mainChannelLastId);
-        assertEquals(4, second.index.size());
+        assertEquals("cached=" + first.index.toJsonString() + ", second=" + second.index.toJsonString(), 4, second.index.size());
         assertNotNull(second.index.byMessageId(3));
         assertNotNull(second.index.byMessageId(2));
         assertNull(second.index.byMessageId(1));
