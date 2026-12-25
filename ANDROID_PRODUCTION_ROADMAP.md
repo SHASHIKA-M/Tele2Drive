@@ -61,6 +61,7 @@ No production release should be distributed until the gates below are completed.
 - [x] Added regression tests for both tombstone directions and zero-timestamp items; CI run 51773745706 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [x] Aligned Android explicit recreation and backfill tombstone handling with desktop behavior; CI run 51779178238 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [x] Preserved desktop sync chat metadata and highest `lastId` cursors during Android snapshot merges; CI run 51781005297 passed unit tests, lint, debug APK assembly, and artifact upload.
+- [x] Merged Android `meta.pastas` by Telegram channel ID, preserving newest folder metadata and highest `lastId`; CI run 51784348714 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [x] Preserved SHA-256 metadata when desktop Recycle Bin items are restored and added Android parity coverage; desktop recycle/sync tests and CI run 51776556985 passed.
 - [x] Merged Android Recycle Bin entries and removal markers across snapshots, and prevented stale snapshots from undoing restores; CI run 51777222160 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [x] Added revision-aware pinned/recent index backup selection; legacy captions are compared using downloaded index revisions with message-ID tie-breaking. CI run 51778663245 passed unit tests, lint, debug APK assembly, and artifact upload.
