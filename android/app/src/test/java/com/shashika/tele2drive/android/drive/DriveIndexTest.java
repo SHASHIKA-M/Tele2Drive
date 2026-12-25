@@ -114,4 +114,12 @@ public final class DriveIndexTest {
         DriveIndex merged = DriveIndex.mergeSnapshots(local, DriveIndex.empty());
         assertNotNull(merged.get("/zero.txt"));
     }
+
+    @Test public void incompleteBackfillDoesNotAdvanceCursor() throws Exception {
+        DriveIndex base = DriveIndex.empty().advanceMainChannelCursor(10);
+        DriveIndex incomplete = base.advanceMainChannelCursorAfterScan(20, false);
+        assertEquals(10, incomplete.mainChannelLastId);
+        DriveIndex complete = base.advanceMainChannelCursorAfterScan(20, true);
+        assertEquals(20, complete.mainChannelLastId);
+    }
 }

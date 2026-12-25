@@ -224,6 +224,11 @@ public final class DriveIndex {
         return copyWith(byPath, meta, next, revision + 1);
     }
 
+    /** Advances the high-water cursor only after a complete backfill scan. */
+    DriveIndex advanceMainChannelCursorAfterScan(long messageId, boolean scanComplete) {
+        return scanComplete ? advanceMainChannelCursor(messageId) : this;
+    }
+
     public DriveIndex withEncryptionVault(FileKeyVault vault) throws JSONException {
         JSONObject meta = metadata();
         meta.put("cifra", vault == null ? JSONObject.NULL : vault.toJson());

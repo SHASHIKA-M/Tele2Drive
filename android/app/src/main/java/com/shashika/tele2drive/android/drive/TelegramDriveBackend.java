@@ -48,7 +48,7 @@ public final class TelegramDriveBackend implements DriveBackend {
     public static final String CHANNEL_MARK = "#teledisco-v1";
     public static final String INDEX_FILE_NAME = "teledisco-indice.json";
     private static final int HISTORY_PAGE = 100;
-    private static final int MAX_BACKFILL_MESSAGES = 10000;
+    private static final int MAX_BACKFILL_FILES = 10000;
 
     public interface TransferListener {
         void onProgress(String stage, int percent);
@@ -395,28 +395,33 @@ public final class TelegramDriveBackend implements DriveBackend {
         DriveIndex result = base;
         long fromMessageId = 0;
         boolean reachedCursor = false;
-        int scanned = 0;
-        while (scanned < MAX_BACKFILL_MESSAGES) {
+        boolean scanComplete = false;
+        int newFiles = 0;
+        while (newFiles < MAX_BACKFILL_FILES) {
             TdApi.Messages page = (TdApi.Messages) session.request(new TdApi.GetChatHistory(chatId, fromMessageId, 0, HISTORY_PAGE, false));
-            if (page.messages.length == 0) { reachedCursor = true; break; }
+            if (page.messages.length == 0) { scanComplete = true; break; }
             long oldest = Long.MAX_VALUE;
             for (TdApi.Message message : page.messages) {
                 oldest = Math.min(oldest, message.id);
                 if (message.id > checkpoint) continue;
                 if (message.id <= cursor) { reachedCursor = true; continue; }
-                scanned++;
                 if (result.containsMainMessage(message.id)) continue;
                 DriveItem.MediaInfo media = mediaInfo(message);
-                if (media != null && !INDEX_FILE_NAME.equals(media.name)) {
-                    result = result.withMainChannelFile(media.name, message.id, media.size, Math.max(0, message.date) * 1000L);
-                }
+                if (media == null || INDEX_FILE_NAME.equals(media.name)) continue;
+                int previousSize = result.size();
+                DriveIndex updated = result.withMainChannelFile(media.name, message.id, media.size, Math.max(0, message.date) * 1000L);
+                result = updated;
+                if (updated.size() > previousSize) newFiles++;
             }
-            if (reachedCursor || oldest == Long.MAX_VALUE) break;
-            if (fromMessageId != 0 && oldest >= fromMessageId) { reachedCursor = true; break; }
+            if (reachedCursor || oldest == Long.MAX_VALUE) { scanComplete = true; break; }
+            if (fromMessageId != 0 && oldest >= fromMessageId) {
+                throw new IOException("Telegram history pagination did not advance.");
+            }
             fromMessageId = oldest;
         }
-        // Advance only after the bounded scan completes; newly arriving messages remain above this checkpoint.
-        return result.advanceMainChannelCursor(checkpoint);
+        // A truncated pass leaves the cursor unchanged. Already indexed files and text-only
+        // messages do not consume the next pass's new-file budget, so backfill can make progress.
+        return result.advanceMainChannelCursorAfterScan(checkpoint, scanComplete);
     }
 
     private TdApi.Message waitForSentMessage(TdApi.Message initial) throws Exception {
