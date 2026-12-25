@@ -59,6 +59,7 @@ No production release should be distributed until the gates below are completed.
 
 - [x] Fixed snapshot merges so local and remote tombstones prevent resurrection and newer recreations clear stale tombstones.
 - [x] Added regression tests for both tombstone directions and zero-timestamp items; CI run 51773745706 passed unit tests, lint, debug APK assembly, and artifact upload.
+- [x] Preserved SHA-256 metadata when desktop Recycle Bin items are restored and added Android parity coverage; desktop recycle/sync tests and CI run 51776556985 passed.
 - [x] Made bounded backfill cursor loss-safe, including per-file imports and uploads while a scan is incomplete; only a complete scan advances the cursor. CI run 51775891185 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [ ] Validate large-channel backfill and cursor behavior on an emulator or physical device.
 - [ ] Validate phone, login-code, 2FA, and email verification flows on emulator and physical devices.
