@@ -11,7 +11,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdtrash-'));
 try {
   const index = new IndexStore(path.join(tmp, 'index.json'));
   index.mkdirp('/folder');
-  index.putFile('/folder/photo.jpg', { size: 123, parts: [{ msgId: 5, size: 123 }] });
+  const photoHash = 'a'.repeat(64);
+  index.putFile('/folder/photo.jpg', { size: 123, parts: [{ msgId: 5, size: 123 }], sha256: photoHash });
   const id = recycle.capture(index, '/folder');
   index.remove('/folder');
   assert.strictEqual(index.get('/folder'), null, 'deleted path leaves the live index');
@@ -21,6 +22,7 @@ try {
   const restored = recycle.restore(index, id);
   assert.strictEqual(restored, '/folder');
   assert.strictEqual(index.get('/folder/photo.jpg').size, 123);
+  assert.strictEqual(index.get('/folder/photo.jpg').sha256, photoHash, 'restore preserves file integrity metadata');
   assert.strictEqual(index.usedTags().has('tdc:5'), true);
   assert.strictEqual(recycle.list(index).length, 0);
 

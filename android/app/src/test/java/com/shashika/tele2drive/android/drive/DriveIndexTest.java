@@ -61,6 +61,7 @@ public final class DriveIndexTest {
         DriveIndex restored = trashed.index.restoreFromRecycleBin(trashed.id);
         DriveItem file = restored.get("/Folder/locked.bin");
         assertNotNull(file);
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", file.sha256);
         assertEquals("AAECAwQFBgcICQoLDA0ODw==", file.parts.get(0).cipherIv);
         assertEquals(0, restored.recycleBin().length());
         assertFalse(restored.metadata().has("tombstones"));

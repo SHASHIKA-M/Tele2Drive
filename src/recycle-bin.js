@@ -58,7 +58,7 @@ function restore(index, id) {
     } else {
       const parent = mapped.get(parentOf(node.path)) || parentOf(rootPath);
       const target = pathFree(index, `${parent}/${baseOf(node.path)}`);
-      index.putFile(target, { size: node.size, parts: node.parts || [], mtime: Math.max(restoredAt, node.mtime || 0) });
+      index.putFile(target, { size: node.size, parts: node.parts || [], mtime: Math.max(restoredAt, node.mtime || 0), sha256: node.sha256 });
       const created = index.get(target);
       created.ctime = node.ctime;
       mapped.set(node.path, target);
