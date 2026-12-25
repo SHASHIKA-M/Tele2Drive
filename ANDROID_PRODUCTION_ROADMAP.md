@@ -52,7 +52,8 @@ No production release should be distributed until the gates below are completed.
 
 - [x] Added Android tests for tampered ciphertext/authentication tags, malformed vault fields, and AES-CTR counter-wrap ranges.
 - [x] CI unit tests, lint, debug APK assembly, and artifact upload pass ([run 51773138044](https://github.com/SHASHIKA-M/Tele2Drive/actions/runs/51773138044)).
-- [x] Added Unicode NFC password, key-rotation, wrong-old-password, and malformed/missing vault-field regression coverage; interrupted-write and device validation remain open. Strict CI run 51793418181 passed unit tests, debug/release assembly, lint, and artifact upload.
+- [x] Added Unicode NFC password, key-rotation, wrong-old-password, and malformed/missing vault-field regression coverage; strict CI run 51793418181 passed unit tests, debug/release assembly, lint, and artifact upload.
+- [x] Added local index-cache interrupted-write coverage and atomic replacement; durable key storage now precedes vault publication. Telegram interrupted-write and device validation remain open. Strict CI run 51794508820 passed.
 - [ ] Complete physical-device and end-to-end Windows ↔ Android interoperability validation.
 
 ## Phase 3 — Make Telegram sessions and synchronization reliable
@@ -63,6 +64,7 @@ No production release should be distributed until the gates below are completed.
 - [x] Added regression tests for both tombstone directions and zero-timestamp items; CI run 51773745706 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [x] Aligned Android explicit recreation and backfill tombstone handling with desktop behavior; CI run 51779178238 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [x] Preserved desktop sync chat metadata and highest `lastId` cursors during Android snapshot merges; CI run 51781005297 passed unit tests, lint, debug APK assembly, and artifact upload.
+- [x] Aligned encryption-vault snapshot merging with desktop newest-timestamp and local tie-breaking; regression coverage passed in strict CI run 51795038679.
 - [x] Merged Android `meta.pastas` by Telegram channel ID, preserving newest folder metadata and highest `lastId`; CI run 51784348714 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [x] Added a private atomic Android index cache and connected cached/remote snapshot merging to discovery and index mutations; CI run 51785664873 passed unit tests, lint, debug APK assembly, and artifact upload.
 - [x] Made bounded main-channel backfill continue across cached discoveries by using cached message IDs without advancing the cursor early; added repeated-pass scanner regression coverage. CI run 51789331459 passed unit tests, lint, debug APK assembly, and artifact upload. Physical-device large-channel validation remains open.
