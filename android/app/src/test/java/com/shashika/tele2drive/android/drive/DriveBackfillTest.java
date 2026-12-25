@@ -30,16 +30,21 @@ public final class DriveBackfillTest {
         DriveBackfill.Result second = DriveBackfill.scan(history, remote, first.index, 2, 2);
         assertFalse(second.scanComplete);
         assertEquals(0L, second.index.mainChannelLastId);
-        assertEquals("cached=" + first.index.toJsonString() + ", second=" + second.index.toJsonString(), 4, second.index.size());
-        assertNotNull(second.index.byMessageId(3));
-        assertNotNull(second.index.byMessageId(2));
-        assertNull(second.index.byMessageId(1));
+        // Discovery merges the cached snapshot after each bounded remote scan.
+        DriveIndex secondIndex = DriveIndex.mergeSnapshots(first.index, second.index);
+        assertEquals(4, secondIndex.size());
+        assertNotNull(secondIndex.byMessageId(5));
+        assertNotNull(secondIndex.byMessageId(4));
+        assertNotNull(secondIndex.byMessageId(3));
+        assertNotNull(secondIndex.byMessageId(2));
+        assertNull(secondIndex.byMessageId(1));
 
-        DriveBackfill.Result third = DriveBackfill.scan(history, remote, second.index, 2, 2);
+        DriveBackfill.Result third = DriveBackfill.scan(history, remote, secondIndex, 2, 2);
+        DriveIndex thirdIndex = DriveIndex.mergeSnapshots(secondIndex, third.index);
         assertTrue(third.scanComplete);
-        assertEquals(5, third.index.size());
-        assertEquals(5L, third.index.mainChannelLastId);
-        for (long id = 1; id <= 5; id++) assertNotNull(third.index.byMessageId(id));
+        assertEquals(5, thirdIndex.size());
+        assertEquals(5L, thirdIndex.mainChannelLastId);
+        for (long id = 1; id <= 5; id++) assertNotNull(thirdIndex.byMessageId(id));
     }
 
     @Test public void textAndIndexBackupsDoNotConsumeTheNewFileBudget() throws Exception {
