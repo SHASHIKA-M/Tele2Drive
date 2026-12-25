@@ -1,0 +1,80 @@
+package com.shashika.tele2drive.android.security;
+
+import org.junit.Test;
+
+import java.io.InputStream;
+import java.util.Base64;
+import java.util.Properties;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.fail;
+
+public final class Tele2DriveCryptoTest {
+    private Properties vector() throws Exception {
+        Properties values = new Properties();
+        try (InputStream input = getClass().getClassLoader().getResourceAsStream("desktop-crypto-vector.properties")) {
+            if (input == null) throw new AssertionError("Missing Windows-client crypto fixture.");
+            values.load(input);
+        }
+        return values;
+    }
+
+    private FileKeyVault fixtureVault(Properties values) {
+        return new FileKeyVault(1, values.getProperty("keyId"), values.getProperty("salt"),
+                values.getProperty("gcmIv"), values.getProperty("wrappedKey"), values.getProperty("tag"), 1);
+    }
+
+    @Test public void opensWindowsScryptAesGcmKeyEnvelope() throws Exception {
+        Properties values = vector();
+        byte[] actual = Tele2DriveCrypto.unlock(fixtureVault(values), values.getProperty("password"));
+        assertArrayEquals(Base64.getDecoder().decode(values.getProperty("key")), actual);
+        assertEquals(values.getProperty("keyId"), Tele2DriveCrypto.keyId(actual));
+    }
+
+    @Test public void rejectsWrongPasswordAndModifiedFingerprint() throws Exception {
+        Properties values = vector();
+        try {
+            Tele2DriveCrypto.unlock(fixtureVault(values), "wrong password");
+            fail("Wrong password must not unlock the key.");
+        } catch (javax.crypto.AEADBadTagException expected) { }
+        FileKeyVault badId = new FileKeyVault(1, "0000000000000000", values.getProperty("salt"),
+                values.getProperty("gcmIv"), values.getProperty("wrappedKey"), values.getProperty("tag"), 1);
+        try {
+            Tele2DriveCrypto.unlock(badId, values.getProperty("password"));
+            fail("Key fingerprint mismatch must be rejected.");
+        } catch (SecurityException expected) { }
+    }
+
+    @Test public void decryptsWindowsAesCtrFileAndRandomAccessRanges() throws Exception {
+        Properties values = vector();
+        byte[] key = Base64.getDecoder().decode(values.getProperty("key"));
+        byte[] ciphertext = Base64.getDecoder().decode(values.getProperty("encrypted"));
+        byte[] clear = Base64.getDecoder().decode(values.getProperty("clear"));
+        assertArrayEquals(clear, Tele2DriveCrypto.decryptCtr(key, values.getProperty("ctrIv"), 0, ciphertext));
+        int[] offsets = {0, 1, 5, 15, 16, 17, 31, 32, 47, 48, 63};
+        for (int offset : offsets) {
+            int length = Math.min(17, ciphertext.length - offset);
+            byte[] actual = Tele2DriveCrypto.decryptCtr(key, values.getProperty("ctrIv"), offset,
+                    java.util.Arrays.copyOfRange(ciphertext, offset, offset + length));
+            assertArrayEquals("CTR random-access offset " + offset,
+                    java.util.Arrays.copyOfRange(clear, offset, offset + length), actual);
+        }
+    }
+
+    @Test public void encryptsBytesIdenticallyToWindowsAesCtr() throws Exception {
+        Properties values = vector();
+        byte[] key = Base64.getDecoder().decode(values.getProperty("key"));
+        byte[] clear = Base64.getDecoder().decode(values.getProperty("clear"));
+        byte[] actual = Tele2DriveCrypto.ctrEncryptCipher(key, values.getProperty("ctrIv")).doFinal(clear);
+        assertArrayEquals(Base64.getDecoder().decode(values.getProperty("encrypted")), actual);
+    }
+
+    @Test public void createsAndReopensAesGcmKeyEnvelope() throws Exception {
+        byte[] key = Base64.getDecoder().decode(vector().getProperty("key"));
+        FileKeyVault wrapped = Tele2DriveCrypto.wrapKey(key, "long enough test password");
+        assertEquals(1, wrapped.version);
+        assertEquals(Tele2DriveCrypto.keyId(key), wrapped.id);
+        assertArrayEquals(key, Tele2DriveCrypto.unlock(wrapped, "long enough test password"));
+    }
+}
