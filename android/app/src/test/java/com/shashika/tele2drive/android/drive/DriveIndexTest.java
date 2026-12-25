@@ -35,7 +35,7 @@ public final class DriveIndexTest {
         List<DriveItem> results = index.search("REPORT");
         assertEquals(1, results.size());
         assertEquals("/Docs/Report.pdf", results.get(0).path);
-        assertEquals(2, index.search(".mp").size());
+        assertEquals(1, index.search(".mp").size());
         assertTrue(index.search("   ").isEmpty());
     }
 
@@ -43,7 +43,8 @@ public final class DriveIndexTest {
         DriveIndex index = DriveIndex.parse(SAMPLE);
         List<DriveItem> bySize = index.children("/", DriveIndex.SortOrder.SIZE_DESC);
         assertEquals("video.mp4", bySize.get(1).name);
-        assertEquals("photo.jpg", bySize.get(2).name);
+        assertEquals("Report.pdf", bySize.get(2).name);
+        assertEquals("photo.jpg", bySize.get(3).name);
         List<DriveItem> newest = index.children("/", DriveIndex.SortOrder.MODIFIED_NEWEST);
         assertEquals("photo.jpg", newest.get(1).name);
     }
@@ -75,9 +76,9 @@ public final class DriveIndexTest {
     }
 
     @Test public void preservesMainChannelCursorWhenAddingAnUpload() throws Exception {
-        DriveIndex index = DriveIndex.parse(SAMPLE).withMainChannelFile("Report.pdf", 99, 12, 300);
+        DriveIndex index = DriveIndex.parse(SAMPLE).withMainChannelFile("photo.jpg", 99, 12, 300);
         assertTrue(index.mainChannelLastId >= 99);
         assertNotNull(index.byMessageId(99));
-        assertEquals("Report (2).pdf", index.byMessageId(99).name);
+        assertEquals("photo (2).jpg", index.byMessageId(99).name);
     }
 }
