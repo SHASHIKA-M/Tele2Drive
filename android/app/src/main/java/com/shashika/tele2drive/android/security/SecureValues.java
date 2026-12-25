@@ -47,7 +47,22 @@ public final class SecureValues {
     }
 
     public static void put(Context context, String name, String value) {
-        if (value == null) { prefs(context).edit().remove(name).apply(); return; }
+        put(context, name, value, false);
+    }
+
+    private static void putDurable(Context context, String name, String value) {
+        put(context, name, value, true);
+    }
+
+    @SuppressWarnings("ApplySharedPref")
+    private static void put(Context context, String name, String value, boolean durable) {
+        SharedPreferences.Editor editor = prefs(context).edit();
+        if (value == null) {
+            if (durable) {
+                if (!editor.remove(name).commit()) throw new IllegalStateException("Could not remove Tele2Drive setting: " + name);
+            } else editor.remove(name).apply();
+            return;
+        }
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key());
@@ -56,7 +71,10 @@ public final class SecureValues {
             byte[] iv = cipher.getIV();
             ByteBuffer packed = ByteBuffer.allocate(1 + iv.length + ciphertext.length);
             packed.put((byte) iv.length).put(iv).put(ciphertext);
-            prefs(context).edit().putString(name, Base64.encodeToString(packed.array(), Base64.NO_WRAP)).apply();
+            editor.putString(name, Base64.encodeToString(packed.array(), Base64.NO_WRAP));
+            if (durable) {
+                if (!editor.commit()) throw new IllegalStateException("Could not save Tele2Drive setting: " + name);
+            } else editor.apply();
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Could not encrypt Tele2Drive setting: " + name, e);
         }
@@ -67,7 +85,8 @@ public final class SecureValues {
         if (stored != null) return Base64.decode(stored, Base64.NO_WRAP);
         byte[] bytes = new byte[32];
         new SecureRandom().nextBytes(bytes);
-        put(context, "tdlib.database-key", Base64.encodeToString(bytes, Base64.NO_WRAP));
+        // TDLib can restore its database immediately; persist the key before returning it.
+        putDurable(context, "tdlib.database-key", Base64.encodeToString(bytes, Base64.NO_WRAP));
         return bytes;
     }
 
