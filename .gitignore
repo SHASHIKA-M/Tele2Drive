@@ -16,15 +16,6 @@ vendor/winfsp.msi
 # material do artigo do site (imagens grandes e prints de trabalho)
 artigo/
 
-# Android/Gradle build outputs and local signing/configuration
-android/.gradle/
-android/local.properties
-android/**/build/
-android/**/*.apk
-android/**/*.aab
-android/**/*.jks
-android/**/*.keystore
-
 # configurações locais
 .claude/
 
