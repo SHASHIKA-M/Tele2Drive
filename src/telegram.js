@@ -464,11 +464,19 @@ class TelegramStorage {
     return lista;
   }
 
+  /** Id da mensagem mais recente na conversa; útil para avançar cursores mesmo sem anexos. */
+  async ultimoId(ref) {
+    const [msg] = await this.client.getMessages(this._peerDe(ref), { limit: 1 });
+    return Number.isInteger(msg && msg.id) ? msg.id : 0;
+  }
+
   /** Todas as mensagens com arquivo de um canal, com id > minId. Gera {msg, info}. */
-  async *varrerCanal(ref, minId) {
-    for await (const msg of this.client.iterMessages(this._peerDe(ref), { minId: minId || 0, waitTime: 1 })) {
+  async *varrerCanal(ref, minId, { incluirCurtos = true, maxId } = {}) {
+    const options = { minId: minId || 0, waitTime: 1 };
+    if (Number.isInteger(maxId) && maxId > 0) options.maxId = maxId;
+    for await (const msg of this.client.iterMessages(this._peerDe(ref), options)) {
       if (!msg || !msg.media) continue;
-      yield { msg, info: infoMidia(msg, { incluirCurtos: true }) };
+      yield { msg, info: infoMidia(msg, { incluirCurtos }) };
     }
   }
 

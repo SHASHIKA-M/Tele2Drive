@@ -7,6 +7,7 @@
 const path = require('path');
 const crypto = require('crypto');
 const { keyOf } = require('./index-store');
+const { INDEX_FILE_NAME } = require('./telegram');
 
 const PASTA_RAIZ = '/Telegram';
 
@@ -138,6 +139,7 @@ function mesclarMeta(base, local, remoto) {
     chats[k] = esc;
   }
   out.sync = { ...(remoto?.sync || {}), ...(local?.sync || {}), chats };
+  out.mainChannelLastId = Math.max(Number(base?.mainChannelLastId) || 0, Number(local?.mainChannelLastId) || 0, Number(remoto?.mainChannelLastId) || 0);
   // Recycle Bin entries merge across computers; explicit removal markers prevent restored/emptied
   // entries from reappearing when an older index arrives from another PC.
   const removed = { ...(remoto?.recycleBinRemoved || {}) };
@@ -234,11 +236,48 @@ function mesclarIndices(base, local, remoto) {
   else delete meta.tombstones;
   const nodes = [...out.values()];
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {}) && JSON.stringify(meta.recycleBin || []) === JSON.stringify(remoto?.meta?.recycleBin || []) && JSON.stringify(meta.recycleBinRemoved || {}) === JSON.stringify(remoto?.meta?.recycleBinRemoved || {}) && JSON.stringify(meta.syncConflicts || []) === JSON.stringify(remoto?.meta?.syncConflicts || []);
+  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.tombstones || {}) === JSON.stringify(remoto?.meta?.tombstones || {}) && JSON.stringify(meta.recycleBin || []) === JSON.stringify(remoto?.meta?.recycleBin || []) && JSON.stringify(meta.recycleBinRemoved || {}) === JSON.stringify(remoto?.meta?.recycleBinRemoved || {}) && JSON.stringify(meta.syncConflicts || []) === JSON.stringify(remoto?.meta?.syncConflicts || []) && (meta.mainChannelLastId || 0) === (remoto?.meta?.mainChannelLastId || 0);
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,
   };
+}
+
+/** Importa anexos adicionados manualmente ao canal principal do Tele2Drive. */
+async function importarCanalPrincipal(tg, index, log) {
+  const lastId = Math.max(0, Number(index.meta.mainChannelLastId) || 0);
+  const conhecidas = new Set();
+  for (const n of index.nodes.values()) {
+    if (n.type !== 'file') continue;
+    for (const pt of n.parts || []) if (!pt.chat && Number.isInteger(pt.msgId)) conhecidas.add(pt.msgId);
+  }
+  // Fix a high-water mark before scanning; messages arriving mid-scan stay for the next pass.
+  const limite = typeof tg.ultimoId === 'function' ? await tg.ultimoId(null) : null;
+  let maxVisto = lastId, novos = 0;
+  const scanOptions = Number.isInteger(limite) && limite > lastId ? { maxId: limite + 1 } : {};
+  for await (const { msg, info } of tg.varrerCanal(null, lastId, scanOptions)) {
+    if (!msg || !Number.isInteger(msg.id)) continue;
+    maxVisto = Math.max(maxVisto, msg.id);
+    if (!info || !info.name || info.name === INDEX_FILE_NAME || conhecidas.has(msg.id)) continue;
+    const nome = nomeSeguro(info.name, `file_${msg.id}`);
+    const p = caminhoLivre(index, `/${nome}`);
+    const mtime = (msg.date || 0) * 1000 || Date.now();
+    if ((index.meta.tombstones?.[keyOf(p)] || 0) >= mtime) { conhecidas.add(msg.id); continue; }
+    const parte = { msgId: msg.id, size: info.size };
+    if (info.thumb) parte.thumb = info.thumb;
+    index.putFile(p, { size: info.size, parts: [parte], mtime });
+    conhecidas.add(msg.id);
+    novos++;
+  }
+  // Include text-only messages and backup index uploads in the cursor so future scans stay small.
+  // The high-water mark was captured before the scan; failures leave the cursor unchanged.
+  if (Number.isInteger(limite)) maxVisto = Math.max(maxVisto, limite);
+  if (maxVisto > lastId) {
+    index.meta.mainChannelLastId = maxVisto;
+    index.changed();
+  }
+  if (novos && log) log(`Main channel: imported ${novos} file(s) added from another device.`);
+  return novos;
 }
 
 /** Verifica no canal principal do TeleDisco se algum arquivo teve sua mensagem apagada no Telegram. */
@@ -268,4 +307,4 @@ async function reconciliarMensagensPrincipal(tg, index, log, apagarOrfas) {
   return removidos;
 }
 
-module.exports = { importarConversas, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };
+module.exports = { importarConversas, importarCanalPrincipal, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal, categoria, nomeSeguro, chaveDoRef, chaveDaParte, PASTA_RAIZ };

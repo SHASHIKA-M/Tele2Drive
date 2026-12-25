@@ -136,6 +136,7 @@ jobs:
           - Improved WebDAV byte ranges, conditional metadata and deferred deletion while active reads are in progress.
           - Added safer archive preflight, isolated extraction output, pause/resume/cancel controls and measured archive read totals.
           - Added bounded Telegram byte-range caching, shared in-flight reads, cancellation of obsolete prefetch, and subtitle sidecar categorization.
+          - Sync now discovers files attached manually to the main Tele2Drive storage channel on another device, imports them into the drive root, and skips the app's index backups.
           - Kept multiple Telegram account profiles isolated, with independent sessions, indexes, caches and drive letters.
           - Polished the Options Drive letter selector and widened the Archive Center filter input.
           - Limited thumbnail preparation to opened folders, with small batches and retries for failed generations.
