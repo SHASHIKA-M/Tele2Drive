@@ -54,6 +54,7 @@ No production release should be distributed until the gates below are completed.
 - [x] CI unit tests, lint, debug APK assembly, and artifact upload pass ([run 51773138044](https://github.com/SHASHIKA-M/Tele2Drive/actions/runs/51773138044)).
 - [x] Added Unicode NFC password, key-rotation, wrong-old-password, and malformed/missing vault-field regression coverage; strict CI run 51793418181 passed unit tests, debug/release assembly, lint, and artifact upload.
 - [x] Added local index-cache interrupted-write coverage and atomic replacement; durable key storage now precedes vault publication. Telegram interrupted-write and device validation remain open. Strict CI run 51794508820 passed.
+- [x] Added fail-closed validation for malformed index nodes, parts, sizes, and metadata instead of silently dropping entries; strict CI run 51795964883 passed unit tests, debug/release assembly, lint, and artifact upload.
 - [ ] Complete physical-device and end-to-end Windows ↔ Android interoperability validation.
 
 ## Phase 3 — Make Telegram sessions and synchronization reliable
