@@ -22,8 +22,8 @@ No production release should be distributed until the gates below are completed.
 - [ ] Pin and audit Android Gradle Plugin, Gradle, JDK, Android SDK, TDLib, Bouncy Castle, and test dependencies.
 - [ ] Review the TDLib AAR source, license, ABI coverage, and upgrade process.
 - [ ] Add dependency verification and reproducible debug/release builds.
-- [ ] Add CI checks for unit tests, lint, debug APK assembly, and artifact upload.
-- [ ] Document local build prerequisites: JDK 17, Android SDK Platform 35, and a compatible Gradle version.
+- [x] Add CI checks for unit tests, lint, debug APK assembly, and artifact upload.
+- [x] Document local build prerequisites: JDK 17, Android SDK Platform 35, and a compatible Gradle version.
 
 **Exit gate:** a clean checkout builds repeatably in CI without credentials or user data.
 
@@ -33,8 +33,9 @@ No production release should be distributed until the gates below are completed.
 - [x] Hide the Telegram API hash in the credential form.
 - [x] Serialize TDLib database-key creation to prevent concurrent key replacement.
 - [x] Enforce pinned dependency checksums in test and build jobs while allowing not-yet-checksummed test-only transitives.
+- [x] Pass CI unit tests, debug APK assembly, Android lint, and artifact upload ([run 51772750904](https://github.com/SHASHIKA-M/Tele2Drive/actions/runs/51772750904)).
 - [ ] Complete checksum metadata for all dependencies and enable strict verification.
-- [ ] Add and pass Android lint, then complete physical-device validation.
+- [ ] Complete physical-device validation.
 
 ## Phase 2 — Verify encryption and desktop interoperability
 
