@@ -79,4 +79,56 @@ public final class Tele2DriveCryptoTest {
         assertEquals(Tele2DriveCrypto.keyId(key), wrapped.id);
         assertArrayEquals(key, Tele2DriveCrypto.unlock(wrapped, "long enough test password"));
     }
+
+    @Test public void rejectsTamperedCiphertextAndAuthenticationTag() throws Exception {
+        Properties values = vector();
+        byte[] ciphertext = Base64.getDecoder().decode(values.getProperty("wrappedKey"));
+        ciphertext[0] ^= 1;
+        FileKeyVault tamperedCiphertext = new FileKeyVault(1, values.getProperty("keyId"),
+                values.getProperty("salt"), values.getProperty("gcmIv"),
+                Base64.getEncoder().encodeToString(ciphertext), values.getProperty("tag"), 1);
+        try {
+            Tele2DriveCrypto.unlock(tamperedCiphertext, values.getProperty("password"));
+            fail("Tampered ciphertext must not unlock the key.");
+        } catch (javax.crypto.AEADBadTagException expected) { }
+
+        byte[] tag = Base64.getDecoder().decode(values.getProperty("tag"));
+        tag[0] ^= 1;
+        FileKeyVault tamperedTag = new FileKeyVault(1, values.getProperty("keyId"),
+                values.getProperty("salt"), values.getProperty("gcmIv"),
+                values.getProperty("wrappedKey"), Base64.getEncoder().encodeToString(tag), 1);
+        try {
+            Tele2DriveCrypto.unlock(tamperedTag, values.getProperty("password"));
+            fail("Tampered authentication tag must not unlock the key.");
+        } catch (javax.crypto.AEADBadTagException expected) { }
+    }
+
+    @Test public void rejectsMalformedVaultFields() throws Exception {
+        Properties values = vector();
+        FileKeyVault invalid = new FileKeyVault(1, values.getProperty("keyId"), "AA==",
+                values.getProperty("gcmIv"), values.getProperty("wrappedKey"), values.getProperty("tag"), 1);
+        try {
+            Tele2DriveCrypto.unlock(invalid, values.getProperty("password"));
+            fail("Invalid salt length must be rejected.");
+        } catch (IllegalArgumentException expected) { }
+    }
+
+    @Test public void decryptsCtrRangesAcrossCounterWrap() throws Exception {
+        Properties values = vector();
+        byte[] key = Base64.getDecoder().decode(values.getProperty("key"));
+        byte[] iv = new byte[16];
+        java.util.Arrays.fill(iv, (byte) 0xff);
+        String wrapIv = Base64.getEncoder().encodeToString(iv);
+        byte[] clear = new byte[64];
+        for (int i = 0; i < clear.length; i++) clear[i] = (byte) (i * 7 + 3);
+        byte[] encrypted = Tele2DriveCrypto.ctrEncryptCipher(key, wrapIv).doFinal(clear);
+        int[] offsets = {0, 1, 15, 16, 17, 31, 32, 47, 48, 63};
+        for (int offset : offsets) {
+            int length = Math.min(17, encrypted.length - offset);
+            byte[] actual = Tele2DriveCrypto.decryptCtr(key, wrapIv, offset,
+                    java.util.Arrays.copyOfRange(encrypted, offset, offset + length));
+            assertArrayEquals("CTR counter-wrap offset " + offset,
+                    java.util.Arrays.copyOfRange(clear, offset, offset + length), actual);
+        }
+    }
 }
