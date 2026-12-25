@@ -129,7 +129,7 @@ public final class DriveIndexTest {
         assertNotNull(merged.get("/zero.txt"));
     }
 
-    @Test public void rejectsMalformedIndexEntriesInsteadOfSilentlyDroppingThem() {
+    @Test public void rejectsMalformedIndexEntriesInsteadOfSilentlyDroppingThem() throws Exception {
         String[] invalid = {
                 "{\"nodes\":[null]}",
                 "{\"nodes\":[{\"path\":\"/bad\",\"type\":\"file\",\"size\":1}]}",
