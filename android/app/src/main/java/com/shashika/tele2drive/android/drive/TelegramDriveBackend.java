@@ -80,8 +80,8 @@ public final class TelegramDriveBackend implements DriveBackend {
         Discovery discovery = findMainChannel(session);
         DriveIndexCache cache = new DriveIndexCache(new File(context.getFilesDir(), "tele2drive-index-cache.json"));
         DriveIndex remote = readLatestIndex(session, discovery.channelId);
-        BackfillResult backfill = importChannelMessagesAfterCursor(session, discovery.channelId, remote);
         DriveIndex cached = cache.read(discovery.channelId);
+        BackfillResult backfill = importChannelMessagesAfterCursor(session, discovery.channelId, remote, cached);
         DriveIndex index = cached == null ? backfill.index : DriveIndex.mergeSnapshots(cached, backfill.index);
         TelegramDriveBackend backend = new TelegramDriveBackend(context, session, discovery.channelId, discovery.chatIdsByRef,
                 index, backfill.scanComplete, cache);
@@ -424,46 +424,24 @@ public final class TelegramDriveBackend implements DriveBackend {
         return DriveIndex.parse(readUtf8Bounded(new File(downloaded.local.path), 64 * 1024 * 1024));
     }
 
-    private static BackfillResult importChannelMessagesAfterCursor(TelegramSession session, long chatId, DriveIndex base) throws Exception {
-        TdApi.Messages latestPage = (TdApi.Messages) session.request(new TdApi.GetChatHistory(chatId, 0, 0, 1, false));
-        if (latestPage.messages.length == 0) return new BackfillResult(base, true);
-        long checkpoint = latestPage.messages[0].id;
-        long cursor = base.mainChannelLastId;
-        if (checkpoint <= cursor) return new BackfillResult(base, true);
-
-        DriveIndex result = base;
-        long fromMessageId = 0;
-        boolean reachedCursor = false;
-        boolean scanComplete = false;
-        int newFiles = 0;
-        while (newFiles < MAX_BACKFILL_FILES) {
-            TdApi.Messages page = (TdApi.Messages) session.request(new TdApi.GetChatHistory(chatId, fromMessageId, 0, HISTORY_PAGE, false));
-            if (page.messages.length == 0) { scanComplete = true; break; }
-            long oldest = Long.MAX_VALUE;
-            for (TdApi.Message message : page.messages) {
-                oldest = Math.min(oldest, message.id);
-                if (message.id > checkpoint) continue;
-                if (message.id <= cursor) { reachedCursor = true; continue; }
-                if (result.containsMainMessage(message.id)) continue;
-                DriveItem.MediaInfo media = mediaInfo(message);
-                if (media == null || INDEX_FILE_NAME.equals(media.name)) continue;
-                int previousSize = result.size();
-                // Keep the cursor fixed during backfill and honor deletion tombstones.
-                DriveIndex updated = result.withMainChannelFileForBackfill(media.name, message.id, media.size,
-                        Math.max(0, message.date) * 1000L);
-                result = updated;
-                if (updated.size() > previousSize) newFiles++;
+    private static BackfillResult importChannelMessagesAfterCursor(TelegramSession session, long chatId,
+                                                                    DriveIndex base, DriveIndex cached) throws Exception {
+        DriveBackfill.History history = new DriveBackfill.History() {
+            @Override public DriveBackfill.Page page(long fromMessageId, int limit) throws Exception {
+                TdApi.Messages page = (TdApi.Messages) session.request(
+                        new TdApi.GetChatHistory(chatId, fromMessageId, 0, limit, false));
+                List<DriveBackfill.Message> messages = new ArrayList<>();
+                for (TdApi.Message message : page.messages) {
+                    DriveItem.MediaInfo media = mediaInfo(message);
+                    messages.add(new DriveBackfill.Message(message.id, message.date,
+                            media == null ? null : media.name, media == null ? 0 : media.size,
+                            media != null, media != null && INDEX_FILE_NAME.equals(media.name)));
+                }
+                return new DriveBackfill.Page(messages);
             }
-            if (reachedCursor || oldest == Long.MAX_VALUE) { scanComplete = true; break; }
-            if (fromMessageId != 0 && oldest >= fromMessageId) {
-                throw new IOException("Telegram history pagination did not advance.");
-            }
-            fromMessageId = oldest;
-        }
-        // A truncated pass leaves the cursor unchanged. Already indexed files and text-only
-        // messages do not consume the next pass's new-file budget, so backfill can make progress.
-        DriveIndex updated = result.advanceMainChannelCursorAfterScan(checkpoint, scanComplete);
-        return new BackfillResult(updated, scanComplete);
+        };
+        DriveBackfill.Result result = DriveBackfill.scan(history, base, cached, HISTORY_PAGE, MAX_BACKFILL_FILES);
+        return new BackfillResult(result.index, result.scanComplete);
     }
 
     private static final class BackfillResult {
