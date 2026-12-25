@@ -2,7 +2,7 @@
 // Índice da unidade: árvore de pastas/arquivos -> mensagens do Telegram.
 // Guardado em JSON local e com backup no próprio canal (ver telegram.js).
 const fs = require('fs');
-const path = require('path');
+const { writeJsonAtomic } = require('./atomic-json');
 
 function norm(p) {
   p = String(p || '/').replace(/\\/g, '/');
@@ -101,10 +101,7 @@ class IndexStore {
 
   saveNow() {
     clearTimeout(this._saveTimer);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.toJSON()));
-    fs.renameSync(tmp, this.file);
+    writeJsonAtomic(this.file, this.toJSON());
   }
 
   get(p) { return this.nodes.get(keyOf(p)) || null; }

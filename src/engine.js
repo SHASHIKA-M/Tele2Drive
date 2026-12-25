@@ -16,6 +16,7 @@ const { Miniaturas } = require('./miniaturas');
 const { catalog: archiveCatalog, ExtractionJobs, findExtractor } = require('./archives');
 const cifra = require('./cifra');
 const { OperationJournal } = require('./operation-journal');
+const { writeJsonAtomic } = require('./atomic-json');
 const { reconnectDelayMs, isPermanentReconnectError } = require('./recovery-policy');
 const { getPerformanceMonitor } = require('./performance-monitor');
 
@@ -546,8 +547,7 @@ class Engine {
           this.index.fromJSON(remoto.data);
           this.index.saveNow();
           this._gravarBase(remoto.data);
-          this.config.lastBackupMsgId = remoto.msgId;
-          this.saveConfig(this.config);
+          this._setLastBackupMsgId(remoto.msgId);
           this.log(`Index restored from Telegram (${this.index.stats().files} files).`);
         } else this._aplicarRemoto(remoto);
       }
@@ -559,7 +559,13 @@ class Engine {
   // ---------- Vários computadores: o índice no canal é mesclado com o local ----------
   _arqBase() { return path.join(this.dataDir, 'indice-base.json'); }
   _lerBase() { try { return JSON.parse(fs.readFileSync(this._arqBase(), 'utf8')); } catch { return null; } }
-  _gravarBase(json) { try { fs.writeFileSync(this._arqBase(), JSON.stringify(json)); } catch {} }
+  _gravarBase(json) { writeJsonAtomic(this._arqBase(), json); }
+  _setLastBackupMsgId(id) {
+    const previous = this.config.lastBackupMsgId;
+    this.config.lastBackupMsgId = id;
+    try { this.saveConfig(this.config); }
+    catch (e) { this.config.lastBackupMsgId = previous; throw e; }
+  }
 
   /** Junta o índice que outro computador salvou no canal com o deste computador. */
   _aplicarRemoto(remoto) {
@@ -573,8 +579,7 @@ class Engine {
     this.index.fromJSON(json);
     this.index.saveNow();
     this._gravarBase(remoto.data);
-    this.config.lastBackupMsgId = remoto.msgId;
-    this.saveConfig(this.config);
+    this._setLastBackupMsgId(remoto.msgId);
     if (!igualAoRemoto) this.index.changed(); // envia a versão juntada
     if (prevParts.length) this.apagarOrfas(prevParts).catch(() => {});
     this._carregarChave();
@@ -1148,17 +1153,19 @@ class Engine {
     this._backingUp = true;
     return this._serial(async () => {
       // antes de salvar, junta o que outro computador tenha mudado (para não apagar o trabalho dele)
-      try {
-        const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
-        if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
-      } catch (e) { this.log('Could not check the channel index:', e.message); }
+      let remoto = null;
+      try { remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId); }
+      catch (e) { this.log('Could not check the channel index:', e.message); }
+      // Local persistence errors must abort the backup; only Telegram read errors are optional.
+      if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
+      // The local index must be durable before a remote backup can advance the saved cursor.
+      this.index.saveNow();
       const old = this.config.lastBackupMsgId;
       const json = this.index.toJSON();
       const id = await this.tg.backupIndex(json);
       clearTimeout(this._backupTimer); this._backupTimer = null;
-      this.config.lastBackupMsgId = id;
-      this.saveConfig(this.config);
       this._gravarBase(json);
+      this._setLastBackupMsgId(id);
       if (old && old !== id) await this.tg.deleteMessages([old]).catch(() => {});
       this.log('Index saved to Telegram (rev', this.index.rev + ').');
     }).finally(() => { this._backingUp = false; });
