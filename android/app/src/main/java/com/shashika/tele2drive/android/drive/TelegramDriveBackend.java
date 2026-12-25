@@ -62,24 +62,31 @@ public final class TelegramDriveBackend implements DriveBackend {
     private volatile DriveIndex driveIndex;
     private volatile byte[] fileKey;
     private final boolean mainChannelBackfillComplete;
+    private final DriveIndexCache indexCache;
 
     private TelegramDriveBackend(Context context, TelegramSession session, long mainChannelId, Map<String, Long> chatIdsByRef,
-                                 DriveIndex driveIndex, boolean mainChannelBackfillComplete) {
+                                 DriveIndex driveIndex, boolean mainChannelBackfillComplete, DriveIndexCache indexCache) {
         this.appContext = context.getApplicationContext();
         this.session = session;
         this.mainChannelId = mainChannelId;
         this.chatIdsByRef = Collections.unmodifiableMap(new HashMap<>(chatIdsByRef));
         this.driveIndex = driveIndex;
         this.mainChannelBackfillComplete = mainChannelBackfillComplete;
+        this.indexCache = indexCache;
         loadSavedFileKey();
     }
 
     public static TelegramDriveBackend discover(Context context, TelegramSession session) throws Exception {
         Discovery discovery = findMainChannel(session);
-        DriveIndex index = readLatestIndex(session, discovery.channelId);
-        BackfillResult backfill = importChannelMessagesAfterCursor(session, discovery.channelId, index);
-        return new TelegramDriveBackend(context, session, discovery.channelId, discovery.chatIdsByRef,
-                backfill.index, backfill.scanComplete);
+        DriveIndexCache cache = new DriveIndexCache(new File(context.getFilesDir(), "tele2drive-index-cache.json"));
+        DriveIndex remote = readLatestIndex(session, discovery.channelId);
+        BackfillResult backfill = importChannelMessagesAfterCursor(session, discovery.channelId, remote);
+        DriveIndex cached = cache.read(discovery.channelId);
+        DriveIndex index = cached == null ? backfill.index : DriveIndex.mergeSnapshots(cached, backfill.index);
+        TelegramDriveBackend backend = new TelegramDriveBackend(context, session, discovery.channelId, discovery.chatIdsByRef,
+                index, backfill.scanComplete, cache);
+        backend.saveIndexCache();
+        return backend;
     }
 
     @Override public DriveIndex index() { return driveIndex; }
@@ -108,6 +115,7 @@ public final class TelegramDriveBackend implements DriveBackend {
             Tele2DriveCrypto.CreatedVault created = Tele2DriveCrypto.createVaultWithKey(password);
             DriveIndex withVault = driveIndex.withEncryptionVault(created.vault);
             driveIndex = withVault;
+            saveIndexCache();
             fileKey = created.fileKey;
             SecureValues.put(appContext, "file.encryption-key", Base64.getEncoder().encodeToString(fileKey));
         } else {
@@ -128,8 +136,7 @@ public final class TelegramDriveBackend implements DriveBackend {
         try {
             FileKeyVault changed = Tele2DriveCrypto.wrapKey(key, newPassword);
             driveIndex = driveIndex.withEncryptionVault(changed);
-            try { publishIndexBackup(); }
-            catch (Exception error) { driveIndex = previous; throw error; }
+            publishIndexAfterLocalUpdate(previous);
             byte[] oldKey = fileKey;
             fileKey = key.clone();
             if (oldKey != null) Arrays.fill(oldKey, (byte) 0);
@@ -145,8 +152,7 @@ public final class TelegramDriveBackend implements DriveBackend {
         DriveIndex previous = driveIndex;
         DriveIndex.RecycleResult result = previous.moveToRecycleBin(path);
         driveIndex = result.index;
-        try { publishIndexBackup(); }
-        catch (Exception error) { driveIndex = previous; throw error; }
+        publishIndexAfterLocalUpdate(previous);
         return result.id;
     }
 
@@ -159,8 +165,7 @@ public final class TelegramDriveBackend implements DriveBackend {
         }
         DriveIndex previous = driveIndex;
         driveIndex = previous.restoreFromRecycleBin(id);
-        try { publishIndexBackup(); }
-        catch (Exception error) { driveIndex = previous; throw error; }
+        publishIndexAfterLocalUpdate(previous);
         return originalPath;
     }
 
@@ -265,6 +270,7 @@ public final class TelegramDriveBackend implements DriveBackend {
             DriveIndex updated = driveIndex.withMainChannelFile(displayName, messageId, size, modified,
                     cipherIv, sha256, mainChannelBackfillComplete);
             driveIndex = updated;
+            saveIndexCache();
             progress(listener, "Saving your drive index…", 94);
             publishIndexBackup();
             DriveBackendRegistry.set(context, this);
@@ -276,6 +282,21 @@ public final class TelegramDriveBackend implements DriveBackend {
             if (uploadFile != staging && uploadFile.exists() && !uploadFile.delete()) uploadFile.deleteOnExit();
             if (staging.exists() && !staging.delete()) staging.deleteOnExit();
             if (stagingDir.exists() && !stagingDir.delete()) stagingDir.deleteOnExit();
+        }
+    }
+
+    private void saveIndexCache() throws IOException {
+        indexCache.write(mainChannelId, driveIndex);
+    }
+
+    private void publishIndexAfterLocalUpdate(DriveIndex previous) throws Exception {
+        try {
+            saveIndexCache();
+            publishIndexBackup();
+        } catch (Exception error) {
+            driveIndex = previous;
+            try { saveIndexCache(); } catch (Exception ignored) { }
+            throw error;
         }
     }
 
