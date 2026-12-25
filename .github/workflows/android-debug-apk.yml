@@ -45,10 +45,10 @@ jobs:
 
       - name: Run Android unit tests
         working-directory: android
-        # Lenient verification enforces pinned artifacts while allowing not-yet-checksummed test-only transitives.
+        # Strict verification enforces the complete committed SHA-256 metadata set.
         run: |
           set +e
-          gradle --no-daemon --console=plain --stacktrace --info --dependency-verification=lenient :app:testDebugUnitTest > test.log 2>&1
+          gradle --no-daemon --console=plain --stacktrace --info --dependency-verification=strict :app:testDebugUnitTest > test.log 2>&1
           status=$?
           if [ "$status" -ne 0 ]; then
             {
@@ -67,7 +67,7 @@ jobs:
         working-directory: android
         run: |
           set +e
-          gradle --no-daemon --console=plain --dependency-verification=lenient :app:assembleDebug 2>&1 | tee build.log
+          gradle --no-daemon --console=plain --dependency-verification=strict :app:assembleDebug 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             tail -n 60 build.log | while IFS= read -r line; do echo "::error::$line"; done
@@ -78,7 +78,7 @@ jobs:
         working-directory: android
         run: |
           set +e
-          gradle --no-daemon --console=plain --dependency-verification=lenient :app:lintDebug > lint.log 2>&1
+          gradle --no-daemon --console=plain --dependency-verification=strict :app:lintDebug > lint.log 2>&1
           status=$?
           if [ "$status" -ne 0 ]; then
             tail -n 100 lint.log | while IFS= read -r line; do echo "::error::$line"; done
