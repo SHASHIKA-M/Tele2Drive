@@ -47,6 +47,12 @@ No production release should be distributed until the gates below are completed.
 
 **Exit gate:** automated interoperability tests pass on CI and on at least one physical Android device.
 
+### Phase 2 progress
+
+- [x] Added Android tests for tampered ciphertext/authentication tags, malformed vault fields, and AES-CTR counter-wrap ranges.
+- [x] CI unit tests, lint, debug APK assembly, and artifact upload pass ([run 51773138044](https://github.com/SHASHIKA-M/Tele2Drive/actions/runs/51773138044)).
+- [ ] Complete physical-device and end-to-end Windows ↔ Android interoperability validation.
+
 ## Phase 3 — Make Telegram sessions and synchronization reliable
 
 - [ ] Validate phone, login-code, 2FA, and email verification flows on emulator and physical devices.
