@@ -62,6 +62,7 @@ public final class TelegramDriveBackend implements DriveBackend {
     private volatile DriveIndex driveIndex;
     private volatile byte[] fileKey;
     private final DriveIndexCache indexCache;
+    private final TransferJournal transferJournal;
 
     private TelegramDriveBackend(Context context, TelegramSession session, long mainChannelId, Map<String, Long> chatIdsByRef,
                                  DriveIndex driveIndex, DriveIndexCache indexCache) {
@@ -71,6 +72,8 @@ public final class TelegramDriveBackend implements DriveBackend {
         this.chatIdsByRef = Collections.unmodifiableMap(new HashMap<>(chatIdsByRef));
         this.driveIndex = driveIndex;
         this.indexCache = indexCache;
+        this.transferJournal = TransferJournal.open(
+                new File(context.getFilesDir(), "tele2drive-operations-journal.json"), mainChannelId);
         loadSavedFileKey();
     }
 
@@ -94,6 +97,8 @@ public final class TelegramDriveBackend implements DriveBackend {
         catch (Exception ignored) { return false; }
     }
     public boolean hasUnlockedEncryptionKey() { return fileKey != null; }
+    public boolean hasTransferRecoveryActions() { return transferJournal.hasRequiresUserAction(); }
+    public String transferRecoveryWarning() { return transferJournal.warning(); }
 
     /** Unlocks the Windows-compatible v1 key envelope and stores the file key encrypted by Android Keystore. */
     public synchronized void unlockEncryption(String password) throws Exception {
@@ -235,6 +240,7 @@ public final class TelegramDriveBackend implements DriveBackend {
     }
 
     public DriveItem upload(Context context, Uri source, TransferListener listener) throws Exception {
+        if (!transferJournal.isAvailable()) throw new IOException(transferJournal.warning());
         ContentResolver resolver = context.getContentResolver();
         checkCancelled(listener);
         progress(listener, "Preparing selected file…", 2);
@@ -244,6 +250,8 @@ public final class TelegramDriveBackend implements DriveBackend {
         File staging = new File(stagingDir, displayName);
         File uploadFile = staging;
         String cipherIv = null;
+        String operationId = null;
+        boolean sendRequested = false;
         try {
             long size = copyUriToFile(resolver, source, staging, listener, contentSize(resolver, source));
             checkCancelled(listener);
@@ -265,11 +273,15 @@ public final class TelegramDriveBackend implements DriveBackend {
             content.document.thumbnail = null;
             content.document.disableContentTypeDetection = encrypt;
             content.caption = new TdApi.FormattedText("", new TdApi.TextEntity[0]);
-            checkCancelled(listener);
-            progress(listener, "Sending to Telegram…", 70);
             TdApi.SendMessage send = new TdApi.SendMessage();
             send.chatId = mainChannelId;
             send.inputMessageContent = content;
+
+            // The durable record must exist before Telegram can accept any part of this upload.
+            operationId = transferJournal.beginUpload(displayName, size);
+            checkCancelled(listener);
+            progress(listener, "Sending to Telegram…", 70);
+            sendRequested = true;
             TdApi.Message pending = (TdApi.Message) session.request(send);
             TdApi.Message sent = waitForSentMessage(pending, listener);
             long messageId = sent.id;
@@ -283,10 +295,28 @@ public final class TelegramDriveBackend implements DriveBackend {
             progress(listener, "Saving your drive index…", 94);
             publishIndexBackup();
             DriveBackendRegistry.set(context, this);
-            progress(listener, "Upload complete", 100);
             DriveItem uploaded = updated.byMessageId(messageId);
             if (uploaded == null) throw new IOException("Telegram accepted the upload but the local index update failed.");
+            progress(listener, "Upload complete", 100);
+            if (!transferJournal.finish(operationId, true, false)) {
+                throw new IOException("The upload completed, but its recovery journal entry could not be finalized.");
+            }
             return uploaded;
+        } catch (Exception error) {
+            if (operationId != null) {
+                try {
+                    if (sendRequested) {
+                        // A timeout, cancellation, or index failure after send can have a remote effect.
+                        transferJournal.requiresUserAction(operationId,
+                                "Telegram upload or index commit may have completed; verify the channel before retrying.");
+                    } else {
+                        transferJournal.finish(operationId, false, listener != null && listener.isCancelled());
+                    }
+                } catch (Exception journalError) {
+                    error.addSuppressed(journalError);
+                }
+            }
+            throw error;
         } finally {
             if (uploadFile != staging && uploadFile.exists() && !uploadFile.delete()) uploadFile.deleteOnExit();
             if (staging.exists() && !staging.delete()) staging.deleteOnExit();

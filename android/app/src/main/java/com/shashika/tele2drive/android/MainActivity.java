@@ -330,6 +330,16 @@ public final class MainActivity extends Activity {
         actions.addView(summary, matchWrap());
         addGap(actions, 22);
 
+        String recoveryWarning = backend.transferRecoveryWarning();
+        if (recoveryWarning != null) {
+            actions.addView(sectionLabel("TRANSFER RECOVERY"));
+            addGap(actions, 10);
+            LinearLayout recovery = card();
+            recovery.addView(text(recoveryWarning, 13, MUTED, false));
+            actions.addView(recovery, matchWrap());
+            addGap(actions, 22);
+        }
+
         actions.addView(sectionLabel("QUICK ACTIONS"));
         addGap(actions, 10);
         actions.addView(actionTile("▦", "Browse files", "Search and explore folders in your drive", BLUE, v -> scrollToBrowser()), matchWrap());
