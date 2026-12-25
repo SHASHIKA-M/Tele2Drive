@@ -81,6 +81,7 @@ No production release should be distributed until the gates below are completed.
 - [ ] Test channel discovery, pinned/recent index loading, incremental scans, and index rollback protection.
 - [ ] Define conflict resolution for concurrent Windows and Android edits.
 - [ ] Add offline, network-change, rate-limit, and Telegram reconnect handling.
+- [x] Added defense-in-depth redaction for Telegram/backend credentials, tokens, and phone numbers in activity, provider, and failed-send error paths; strict CI run 51798173394 passed unit tests, debug/release assembly, lint, and artifact upload. Retry and journal behavior were unchanged; physical-device reconnect validation remains open.
 
 **Exit gate:** sign-in, channel discovery, incremental sync, and reconnect pass repeatable device test scenarios.
 
