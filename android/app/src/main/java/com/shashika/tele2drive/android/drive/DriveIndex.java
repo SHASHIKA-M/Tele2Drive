@@ -37,20 +37,33 @@ public final class DriveIndex {
         JSONObject root = new JSONObject(json);
         JSONArray nodes = root.optJSONArray("nodes");
         if (nodes == null) throw new JSONException("Index has no nodes array");
+        if (nodes.length() > 250000) throw new JSONException("Index has too many entries");
+        Object metaValue = root.opt("meta");
+        if (metaValue != null && metaValue != JSONObject.NULL && !(metaValue instanceof JSONObject)) {
+            throw new JSONException("Index metadata must be an object");
+        }
         Map<String, DriveItem> entries = new LinkedHashMap<>();
         for (int i = 0; i < nodes.length(); i++) {
             JSONObject node = nodes.optJSONObject(i);
-            if (node == null) continue;
-            String path = normalizePath(node.optString("path", ""));
+            if (node == null) throw new JSONException("Index entry must be an object");
+            Object pathValue = node.opt("path");
+            if (!(pathValue instanceof String)) throw new JSONException("Index entry has no valid path");
+            String path = normalizePath((String) pathValue);
             String type = node.optString("type", "");
-            if (path.equals("/")) continue;
-            if (!type.equals("dir") && !type.equals("file")) continue;
+            if (!type.equals("dir") && !type.equals("file")) {
+                throw new JSONException("Index entry has an unsupported type: " + path);
+            }
+            if (path.equals("/")) {
+                if (!type.equals("dir")) throw new JSONException("Index root must be a directory");
+                continue;
+            }
             String name = path.substring(path.lastIndexOf('/') + 1);
             boolean directory = type.equals("dir");
+            long size = directory ? 0 : readLong(node, "size", 0, true);
             List<DriveItem.Part> parts = directory ? Collections.emptyList() : readParts(node.optJSONArray("parts"));
             String hash = node.optString("sha256", null);
             if (hash != null && !hash.matches("(?i)[a-f0-9]{64}")) hash = null;
-            DriveItem item = new DriveItem(path, name, directory, node.optLong("size", 0),
+            DriveItem item = new DriveItem(path, name, directory, size,
                     node.optLong("mtime", 0), node.optLong("ctime", node.optLong("mtime", 0)),
                     hash, parts, node);
             String key = path.toLowerCase(Locale.ROOT);
@@ -434,16 +447,31 @@ public final class DriveIndex {
         return value;
     }
 
-    private static List<DriveItem.Part> readParts(JSONArray parts) {
-        if (parts == null) return Collections.emptyList();
+    private static List<DriveItem.Part> readParts(JSONArray parts) throws JSONException {
+        if (parts == null) throw new JSONException("File entry has no parts array");
         List<DriveItem.Part> result = new ArrayList<>();
         for (int i = 0; i < parts.length(); i++) {
             JSONObject part = parts.optJSONObject(i);
-            if (part == null) continue;
-            long msgId = part.optLong("msgId", -1);
-            if (msgId >= 0) result.add(readPart(part));
+            if (part == null) throw new JSONException("Telegram part must be an object");
+            readLong(part, "msgId", 1, true);
+            readLong(part, "size", 0, true);
+            result.add(readPart(part));
         }
         return result;
+    }
+
+    private static long readLong(JSONObject object, String name, long minimum, boolean required) throws JSONException {
+        if (!object.has(name) || object.isNull(name)) {
+            if (required) throw new JSONException("Missing numeric field: " + name);
+            return 0;
+        }
+        Object value = object.opt(name);
+        if (!(value instanceof Number)) throw new JSONException("Invalid numeric field: " + name);
+        double numeric = ((Number) value).doubleValue();
+        if (!Double.isFinite(numeric) || numeric < minimum || numeric > Long.MAX_VALUE || numeric != Math.rint(numeric)) {
+            throw new JSONException("Invalid numeric field: " + name);
+        }
+        return ((Number) value).longValue();
     }
 
     private static DriveItem.Part readPart(JSONObject part) {
@@ -633,7 +661,9 @@ public final class DriveIndex {
         int at = path.lastIndexOf('/'); return at <= 0 ? "/" : path.substring(0, at);
     }
     private static String normalizePath(String input) {
-        if (input == null || input.isEmpty() || !input.startsWith("/") || input.contains("\\")) throw new IllegalArgumentException("Invalid indexed path");
+        if (input == null || input.isEmpty() || !input.startsWith("/") || input.contains("\\") || input.contains("\u0000")) {
+            throw new IllegalArgumentException("Invalid indexed path");
+        }
         if (input.equals("/")) return input;
         for (String segment : input.substring(1).split("/", -1)) if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) throw new IllegalArgumentException("Invalid indexed path");
         return input;

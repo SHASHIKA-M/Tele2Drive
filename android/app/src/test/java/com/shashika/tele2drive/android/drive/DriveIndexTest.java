@@ -11,6 +11,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 public final class DriveIndexTest {
     private static boolean hasRecycleBinEntry(DriveIndex index, String id) {
@@ -126,6 +127,32 @@ public final class DriveIndexTest {
         DriveIndex local = DriveIndex.empty().withMainChannelFile("zero.txt", 1, 0, 0);
         DriveIndex merged = DriveIndex.mergeSnapshots(local, DriveIndex.empty());
         assertNotNull(merged.get("/zero.txt"));
+    }
+
+    @Test public void rejectsMalformedIndexEntriesInsteadOfSilentlyDroppingThem() {
+        String[] invalid = {
+                "{\"nodes\":[null]}",
+                "{\"nodes\":[{\"path\":\"/bad\",\"type\":\"file\",\"size\":1}]}",
+                "{\"nodes\":[{\"path\":\"/bad\",\"type\":\"file\",\"size\":1,\"parts\":\"bad\"}]}",
+                "{\"nodes\":[{\"path\":\"/bad\",\"type\":\"file\",\"size\":1,\"parts\":[null]}]}",
+                "{\"nodes\":[{\"path\":\"/bad\",\"type\":\"file\",\"size\":1,\"parts\":[{\"msgId\":0,\"size\":1}]}]}",
+                "{\"nodes\":[{\"path\":\"/bad\",\"type\":\"file\",\"size\":1,\"parts\":[{\"msgId\":1,\"size\":-1}]}]}",
+                "{\"nodes\":[{\"path\":\"/bad\",\"type\":\"file\",\"size\":-1,\"parts\":[]}]}",
+                "{\"nodes\":[{\"path\":\"/bad\",\"type\":\"unknown\"}]}",
+                "{\"nodes\":[{\"path\":\"/\",\"type\":\"file\"}]}",
+                "{\"nodes\":[],\"meta\":[]}"
+        };
+        for (String json : invalid) {
+            try {
+                DriveIndex.parse(json);
+                fail("Malformed index must be rejected: " + json);
+            } catch (org.json.JSONException | IllegalArgumentException expected) { }
+        }
+
+        DriveIndex validEmptyFile = DriveIndex.parse(
+                "{\"nodes\":[{\"path\":\"/empty.txt\",\"type\":\"file\",\"size\":0,\"parts\":[]}]}");
+        assertNotNull(validEmptyFile.get("/empty.txt"));
+        assertTrue(validEmptyFile.get("/empty.txt").parts.isEmpty());
     }
 
     @Test public void mergeKeepsNewestEncryptionVaultAndDesktopTieBreaker() throws Exception {
