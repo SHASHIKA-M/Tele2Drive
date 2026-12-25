@@ -11,6 +11,8 @@ import org.drinkless.tdlib.TdApi;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -106,8 +108,8 @@ public final class TelegramSession {
         TdApi.AuthorizationState state = ((TdApi.UpdateAuthorizationState) update).authorizationState;
         if (state instanceof TdApi.AuthorizationStateWaitTdlibParameters) {
             configureTdlib();
-        } else if (state instanceof TdApi.AuthorizationStateWaitEncryptionKey) {
-            send(new TdApi.CheckDatabaseEncryptionKey());
+        } else if ("AuthorizationStateWaitEncryptionKey".equals(state.getClass().getSimpleName())) {
+            checkDatabaseEncryptionKey();
         } else if (state instanceof TdApi.AuthorizationStateWaitPhoneNumber) {
             report(Step.PHONE, "Enter the phone number for your Telegram account, including country code.");
         } else if (state instanceof TdApi.AuthorizationStateWaitCode) {
@@ -124,6 +126,24 @@ public final class TelegramSession {
             report(Step.CLOSED, "Telegram session closed.");
         } else {
             report(Step.OTHER, "Telegram needs an authorization step not supported by this early build: " + state.getClass().getSimpleName());
+        }
+    }
+
+    private void checkDatabaseEncryptionKey() {
+        try {
+            Class<?> type = Class.forName(TdApi.class.getName() + "$CheckDatabaseEncryptionKey");
+            Object function;
+            try {
+                Constructor<?> constructor = type.getConstructor(byte[].class);
+                function = constructor.newInstance((Object) databaseKey);
+            } catch (NoSuchMethodException noByteArrayConstructor) {
+                function = type.getConstructor().newInstance();
+                Field key = type.getField("encryptionKey");
+                key.set(function, databaseKey);
+            }
+            send((TdApi.Function<?>) function);
+        } catch (Exception error) {
+            report(Step.ERROR, "Could not provide the Telegram database encryption key: " + safeMessage(error));
         }
     }
 
