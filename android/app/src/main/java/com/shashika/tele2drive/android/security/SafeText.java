@@ -5,9 +5,9 @@ import java.util.regex.Pattern;
 /** Redacts credentials and account identifiers before errors reach logs or UI surfaces. */
 public final class SafeText {
     private static final Pattern LABELED_PASSWORD = Pattern.compile(
-            "(?i)\\b(password)(\\s*[:=]\\s*)[^\\r\\n;]+");
+            "(?i)\\b([a-z][a-z0-9_]*[_ -]*password|password)(\\s*[:=]\\s*)[^\\r\\n]+");
     private static final Pattern CAMEL_CASE_SECRET = Pattern.compile(
-            "(?i)\\b((?:api|database|encryption|file|vault|current|new|auth|access|refresh|session|telegram|tdlib)[a-z0-9]*(?:key|hash|token|secret|password))(\\s*[:=]\\s*)[^\\s;]+");
+            "(?i)\\b((?:api|database|encryption|file|vault|current|new|auth|access|refresh|session|telegram|tdlib)[a-z0-9]*(?:key|hash|token|secret))(\\s*[:=]\\s*)[^\\s;]+");
     private static final Pattern LABELED_SECRET = Pattern.compile(
             "(?i)\\b(api[_ -]?hash|session|token|secret|key)(\\s*[:=]\\s*)[^\\s;]+");
     private static final Pattern API_HASH = Pattern.compile("\\b[0-9a-fA-F]{32}\\b");

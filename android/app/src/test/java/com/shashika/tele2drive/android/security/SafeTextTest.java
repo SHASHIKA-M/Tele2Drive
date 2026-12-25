@@ -30,6 +30,10 @@ public final class SafeTextTest {
         String databaseKey = SafeText.redact("databaseEncryptionKey=short-database-key");
         assertFalse(databaseKey.contains("short-database-key"));
         assertTrue(databaseKey.contains("[redacted-secret]"));
+        String camelPassword = SafeText.redact("currentPassword=correct horse; still secret");
+        assertFalse(camelPassword.contains("correct horse"));
+        assertFalse(camelPassword.contains("still secret"));
+        assertTrue(camelPassword.contains("[redacted-secret]"));
     }
 
     @Test public void preservesOrdinaryMessagesAndNull() {
