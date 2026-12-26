@@ -151,6 +151,18 @@ ok('a Windows CI job runs the full suite and builds the installer', () => {
   assert.ok(/actions\/upload-artifact/.test(yml), 'the job must publish the artifacts');
   assert.ok(/rclone\.exe/.test(yml) && /winfsp\.msi/.test(yml), 'the pinned support binaries must be fetched');
   assert.ok(/Get-FileHash/.test(yml), 'the artifacts need checksums');
+  assert.ok(/drive-e2e/.test(yml) && /Install WinFsp/.test(yml), 'a dispatch-only job must exercise the real mount');
+});
+
+ok('platform-only suites skip instead of failing when their tools are absent', () => {
+  const icones = ler('test', 'test-icones.js');
+  const drive = ler('test', 'test-drive.js');
+  for (const fonte of [icones, drive]) {
+    assert.ok(/process\.platform !== 'win32'/.test(fonte), 'the suite must check the platform');
+    assert.ok(/SKIP:/.test(fonte), 'the suite must say why it skipped');
+    assert.ok(/process\.exit\(0\)/.test(fonte), 'a skipped suite exits successfully');
+  }
+  assert.ok(/vendor', 'rclone\.exe'/.test(drive) && /winfsp-x64\.dll/.test(drive));
 });
 
 ok('the documentation set a release needs is present', () => {

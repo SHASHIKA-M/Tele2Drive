@@ -35,7 +35,9 @@ CSP, the absence of `eval`/shell usage, branding, documentation, and that every 
 
 ### What was verified in this build environment (Linux sandbox)
 
-* `npm test`: **40 suites**, 0 failures (`test-icones`, `test-drive` are Windows-only and self-skip).
+* `npm test`: **40 suites**, 0 failures. `test-icones` and `test-drive` self-skip here (they need a
+  Windows executable with icon resources and, for the drive test, `vendor/rclone.exe` plus WinFsp);
+  both now print why they skipped instead of failing, and the Windows workflow runs them for real.
 * `node build/check-wiring.js`: **45 checks**, `missing in html : (none)`.
 * The renderer was booted in jsdom against a mocked preload bridge and the flows were exercised:
   Files list → preview (image + Markdown) → archive member table → empty folder → close, the lock
