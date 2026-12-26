@@ -13,7 +13,8 @@ const QRCode = require('qrcode');
 const { importarConversas, importarCanalPrincipal, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
-const { catalog: archiveCatalog, ExtractionJobs, findExtractor } = require('./archives');
+const archivesMod = require('./archives');
+const { catalog: archiveCatalog, ExtractionJobs, findExtractor } = archivesMod;
 const cifra = require('./cifra');
 const { OperationJournal } = require('./operation-journal');
 const { reconnectDelayMs, isPermanentReconnectError } = require('./recovery-policy');
@@ -27,6 +28,7 @@ const { Vigia } = require('./vigia');
 const { Checkpoints } = require('./checkpoints');
 const { enviarArquivoLocal } = require('./envio-local');
 const syncRemoto = require('./sync-remoto');
+const previaConteudo = require('./previas-conteudo');
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -1325,6 +1327,68 @@ class Engine {
     this.config.favoritePaths = [...paths.values()];
     this.saveConfig(this.config);
     return true;
+  }
+
+  // ---------- previews and in-app file browser (phase 5) ----------
+  /** Everything the preview overlay needs to decide what to render. */
+  async previewInfo(p) {
+    const node = this.index.get(norm(p));
+    if (!node || node.type !== 'file') throw new Error('File not found.');
+    const info = previaConteudo.info(node.path, node);
+    let url = null;
+    if (['imagem', 'video', 'audio', 'pdf'].includes(info.previa)) {
+      // The local server normally runs already; a signed preview URL needs its port, not a mount.
+      if (!this.server && this.tg) await this._startServer();
+      if (!this.server) throw new Error('Sign in to Telegram first.');
+      url = this.server.previewUrl(node.path, { ttlMs: 10 * 60 * 1000 }).url;
+    }
+    return { ...info, url, nodes: this.index.list(node.path).length, parts: (node.parts || []).length };
+  }
+
+  /** Bounded text/Markdown/source read for the preview pane. */
+  async previewText(p, { limite = previaConteudo.LIMITE_TEXTO } = {}) {
+    const node = this.index.get(norm(p));
+    if (!node || node.type !== 'file') throw new Error('File not found.');
+    if (!this.tg) throw new Error('Sign in to Telegram first.');
+    const info = previaConteudo.info(node.path, node);
+    if (!['texto', 'codigo', 'markdown'].includes(info.previa)) throw new Error('This file type is not previewed as text.');
+    const r = await previaConteudo.lerTexto(node.parts || [], (part, from, to) => this.tg.readRange(part, from, to), { limite });
+    if (r.binario) return { binario: true, texto: '', html: '', info };
+    const html = info.previa === 'markdown' ? previaConteudo.markdownParaHtml(r.texto, limite) : previaConteudo.realcarCodigo(r.texto, limite);
+    return { binario: false, texto: r.texto, html, truncado: r.truncado, lido: r.lido, info };
+  }
+
+  /** One level of the index, for the in-app browser. */
+  listFolder(p = '/') {
+    const node = this.index.get(norm(p));
+    if (!node || node.type !== 'dir') throw new Error('Folder not found.');
+    const favorites = new Set((this.config.favoritePaths || []).map(keyOf));
+    const filhos = this.index.list(node.path)
+      .map((n) => ({
+        path: n.path, name: n.path.slice(n.path.lastIndexOf('/') + 1), type: n.type,
+        size: n.size || 0, mtime: n.mtime || 0, favorite: favorites.has(keyOf(n.path)),
+        previa: n.type === 'file' ? previaConteudo.classificar(n.path, { tamanho: n.size }).previa : 'pasta',
+      }))
+      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+    const partes = node.path === '/' ? [] : node.path.split('/').filter(Boolean).map(( nome, i, arr) => ({ name: nome, path: '/' + arr.slice(0, i + 1).join('/') }));
+    return { path: node.path, breadcrumb: [{ name: 'Drive', path: '/' }, ...partes], entries: filhos, total: filhos.length };
+  }
+
+  /** Member list of one archive, without extracting anything. */
+  async archiveMembers(indexPath) {
+    const grupo = this._archiveCatalog().find((a) => a.entryPath === norm(indexPath) || (a.parts || []).some((x) => x.path === norm(indexPath)));
+    if (!grupo) throw new Error('That archive is not in the catalog.');
+    const extractor = await findExtractor();
+    if (!extractor) throw new Error('Install 7-Zip or WinRAR to look inside archives.');
+    const arquivo = this.driveFilePath(grupo.entryPath || indexPath);
+    const indice = grupo.parts.findIndex((x) => x.primary) >= 0 ? grupo.parts.findIndex((x) => x.primary) : 0;
+    const caminho = grupo.parts[indice] ? this.driveFilePath(grupo.parts[indice].path) : arquivo;
+    const detalhes = await archivesMod.listMembers(extractor, caminho);
+    return {
+      archive: grupo.name, extractor: extractor.kind, members: detalhes.members.slice(0, 2000),
+      memberCount: detalhes.members.length, unpackedBytes: detalhes.unpackedBytes, encrypted: detalhes.encrypted,
+      missingVolumes: grupo.missingVolumes || [],
+    };
   }
 
   driveFilePath(p) {

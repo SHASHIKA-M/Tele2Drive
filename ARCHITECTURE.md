@@ -61,6 +61,22 @@ Encrypted uploads are AES-256-CTR on the wire (random access is what makes video
 
 `src/backup.js` is pure planning: a folder walk, a manifest of `{size, mtime, sha256}` and a plan of additions, changes and removals. `src/vigia.js` watches the folder and coalesces raw events into one run. `src/envio-local.js` uploads one local file through the same Telegram path as the drive, but hashes first — so identical content is not uploaded at all — and keeps a checkpoint (`src/checkpoints.js`, file id plus accepted parts) so an interrupted transfer continues from where it stopped. Checkpoints are only reused when the source still matches in size and hash. `src/sync-remoto.js` decides when another computer's index should be pulled and settles conflicts with three explicit choices.
 
+## Previews and the in-app browser
+
+`src/previas-conteudo.js` is pure: it classifies a path (`imagem`, `video`, `audio`, `pdf`, `texto`, `codigo`, `markdown`,
+`arquivo`), sniffs binary content, decodes at most 512 KB of text through a caller-supplied range reader, and renders text
+with a deliberately small highlighter and Markdown subset renderer that escape the file first. The engine exposes
+`listFolder()` (one index level plus breadcrumb), `previewInfo()` (metadata and, for media, a URL), `previewText()` and
+`archiveMembers()` (a read-only 7-Zip/WinRAR listing via `archives.listMembers()`).
+
+Media URLs are the one place a page element has to fetch bytes by itself, and elements cannot send headers. Instead of
+handing the window the WebDAV token, `DriveServer` keeps a per-process random secret and signs `expiry\npath` with
+HMAC-SHA256; `previewUrl()` returns `http://127.0.0.1:<port>/<path>?pt=<exp>.<sig>` with a 10-minute expiry, and the
+request handler accepts `pt` only for `GET`/`HEAD` and only when the signature matches that exact path with
+`crypto.timingSafeEqual`. The path cannot be swapped for another file, the expiry cannot be extended, and the link dies
+with the process. The renderer CSP allows `127.0.0.1` for `img-src`, `media-src`, `frame-src` and `connect-src` and
+nothing else beyond `'self'`/`data:`.
+
 ## Security boundaries
 
 The renderer receives only fixed IPC methods through `preload.js`. It cannot supply an executable path or raw command line. The main process chooses a destination using Electron's native directory dialog; the engine confirms the target is a directory and the archive path is still indexed. Child processes are launched with argument arrays and `shell: false` (the default). Archive catalog names are rendered with `textContent`.

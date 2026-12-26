@@ -14,6 +14,27 @@ The features added in 0.16.0/0.17.0 and where they show up:
 | App lock (PIN) | Options → **App lock** card, full-screen lock overlay |
 | SHA-256 deduplication + file version history | Options → **Duplicates and file versions** card, **History** dialog from any search result |
 
+> **0.18.0 previews are not captured here.** The Files list (breadcrumb + rows with
+> Preview/Open/History), the preview pane (image/video/audio/PDF/text/code/Markdown, with the
+> honest fallback card for Office and archives) and Archive Center → **Browse** were added in
+> 0.18.0. They are described below and exercised by `test/test-previa-conteudo.js`,
+> `test/test-previa-url.js` and the wiring checks; new PNGs will be added when a headless
+> Chromium with the system NSS libraries is available again in the build environment.
+
+## 0.18.0 surfaces (described, not captured)
+
+- **Files card** — Drive tab, above *Search & favorites*: a `Drive / Docs / …` breadcrumb and one
+  row per entry (`📁 name · folder` or `name · size · kind`, buttons **Preview**, **Open**, **History**).
+  The list is read from the local index (`listFolder`), so it opens instantly and works offline for
+  paths that are indexed.
+- **Preview dialog** — `#dlgPreview`: header with the file name, kind, MIME type, size and date, plus
+  **Open in the default app**, **History** and **Close**. Body: `<img>`, `<video controls>`,
+  `<audio controls>`, `<iframe>` for PDF, an escaped `<pre>` for source/logs/CSV and an escaped
+  `<article>` for Markdown. The signed loopback URL (`?pt=<exp>.<sig>`, 10 minutes) is what the
+  elements load; a text preview reads at most 512 KB and says so when it truncates.
+- **Archive Center → Browse** — member table (`Member / Size / Packed`) built from the 7-Zip `-slt`
+  or WinRAR `lb` listing, with encrypted and missing-volume warnings; nothing is extracted.
+
 ## 1. Ranked, filterable search — Drive tab
 
 ![Ranked search on the Drive tab](01-drive-search.png)

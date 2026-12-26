@@ -75,6 +75,34 @@ class DriveServer {
     this._activeUploads = 0;
     this._uploadQueue = [];
     this._pauseWaiters = new Set();
+    // Preview URLs: the window needs to point <img>/<video>/<iframe> at this server, and those elements
+    // cannot send an Authorization header. A short-lived HMAC of the exact path lets them read one file
+    // for a few minutes, on loopback only, without handing out the WebDAV token.
+    this.previewSecret = crypto.randomBytes(32);
+  }
+
+  _previewAssinatura(caminho, exp) { return crypto.createHmac('sha256', this.previewSecret).update(`${exp}\n${norm(caminho)}`).digest('base64url'); }
+
+  /** { url, expiresAt } for one path; the URL works only for GET/HEAD and only until 'expiresAt'. */
+  previewUrl(caminho, { ttlMs = 10 * 60 * 1000, agora = Date.now } = {}) {
+    const exp = Math.floor((agora() + Math.max(1000, Number(ttlMs) || 0)) / 1000);
+    const assinatura = this._previewAssinatura(caminho, exp);
+    const caminhoCodificado = norm(caminho).split('/').map((x) => encodeURIComponent(x)).join('/');
+    return { url: `http://127.0.0.1:${this.port}${caminhoCodificado}?pt=${exp}.${assinatura}`, expiresAt: exp * 1000 };
+  }
+
+  _previewValido(req, p) {
+    let u;
+    try { u = new URL(req.url, 'http://x'); } catch { return false; }
+    const pt = u.searchParams.get('pt');
+    if (!pt) return false;
+    const [expTxt, assinatura] = String(pt).split('.');
+    const exp = Number(expTxt);
+    if (!Number.isInteger(exp) || !assinatura) return false;
+    if (exp * 1000 < Date.now()) return false;
+    const esperado = this._previewAssinatura(p, exp);
+    const a = Buffer.from(assinatura), b = Buffer.from(esperado);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
 
   listen(port = 0) {
@@ -402,11 +430,13 @@ class DriveServer {
   }
 
   async _handle(req, res) {
-    if (this.token) {
+    const p = this._pathOf(req);
+    // Preview URLs are read-only and path-bound: they never unlock writes or other paths.
+    const previa = (req.method === 'GET' || req.method === 'HEAD') && this._previewValido(req, p);
+    if (this.token && !previa) {
       const auth = req.headers.authorization || '';
       if (auth !== `Bearer ${this.token}`) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
     }
-    const p = this._pathOf(req);
     res.setHeader('DAV', '1,2');
     res.setHeader('MS-Author-Via', 'DAV');
     switch (req.method) {

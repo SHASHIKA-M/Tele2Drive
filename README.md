@@ -66,6 +66,8 @@ Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows
 - **Import what is already in Telegram:** pull files from Saved Messages, groups and channels, organised into Photos, Videos, Music, Documents, Programs, Archives and Other, using no extra space.
 - **Folders = private channels:** each folder created on the drive becomes a private channel, and each private channel created on your phone becomes a folder. Works both ways, renaming included.
 - **Several computers:** sign in with the same account on another PC and the drive looks the same; changes are merged instead of one PC overwriting the other.
+- **Built-in previews:** the Drive tab lists your folders (with a breadcrumb) and opens a file in a preview pane — images, video and audio play with seeking, PDFs render in place, and Markdown, text, CSV, logs and source code are shown as text with escaping. Preview links are signed for one file and expire in 10 minutes; nothing is uploaded or converted, and Office documents, archives and executables offer to open in the app that owns them.
+- **Archive browsing:** look inside ZIP, RAR and 7z sets before extracting — member names, sizes and packed sizes, with encrypted or missing-volume warnings.
 - **Fast icons and thumbnails:** a load cache (size of your choice, from off up to 10 GB) plus background pre-loading of thumbnails for photos, videos, PDFs, documents and program icons. Cached previews can also be removed automatically after a chosen age.
 - **Upload controls:** pause/resume uploads or cancel an active transfer. At most two uploads run at once; extra copies wait in a visible queue. Telegram part errors use bounded retries. An optional desktop notice reports upload success or failure.
 - **Integrity checks:** new drive uploads get a SHA-256 checksum in the index. You can verify those files against Telegram; older imported files without a checksum are reported as unverifiable. Verification reads the complete file and uses bandwidth; it reports missing or changed data but cannot recreate a damaged file without a separate local copy.
@@ -211,6 +213,7 @@ Build notes, the differences against upstream and the known limitations are in [
 | `src/mount.js` | mounting with rclone + WinFsp (or `net use`) |
 | `src/sync.js`, `src/pastas.js` | conversation sync and folders = private channels |
 | `src/previas.js`, `src/miniaturas.js` | load cache and icon/thumbnail pre-loader |
+| `src/previas-conteudo.js` | preview classification, bounded text reads, escaping highlighter and Markdown renderer |
 | `src/cifra.js` | optional file encryption (password key vault, AES-256) |
 | `src/chave-api.js` | reads/writes the embedded Telegram app key |
 | `test/` | automated tests (`npm test`), including generated archive-security fixtures, WebDAV range/metadata fixtures and optional installed-extractor integration |

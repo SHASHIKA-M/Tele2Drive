@@ -98,6 +98,21 @@ const checks = {
   'multi-device conflict actions wired': main.includes("ipcMain.handle('resolveConflict'") && preload.includes("call('resolveConflict')")
     && engine.includes('syncRemoto.resolver(') && js.includes("resolverConflito(c.copy, 'usar-copia')")
     && htmlIds.has('optSyncRemoto') && htmlIds.has('infoRemoto'),
+  'previews wired': ['previewInfo', 'previewText', 'listFolder', 'archiveMembers']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && stub.includes(`'${k}'`) && preload.includes(`call('${k}')`))
+    && fs.existsSync(path.join(root, 'src', 'previas-conteudo.js'))
+    && engine.includes('previaConteudo.lerTexto(') && engine.includes('this.server.previewUrl(')
+    && htmlIds.has('dlgPreview') && htmlIds.has('previewCorpo') && js.includes("chamar(null, 'previewInfo'"),
+  'preview links are signed, expiring and read-only': server.includes('_previewAssinatura')
+    && server.includes('timingSafeEqual') && server.includes('previewSecret = crypto.randomBytes(32)')
+    && /previewUrl\(caminho/.test(server) && /req\.method === 'GET' \|\| req\.method === 'HEAD'\) && this\._previewValido/.test(server),
+  'preview CSP only opens loopback media': /img-src 'self' data: http:\/\/127\.0\.0\.1:\*/.test(html)
+    && /media-src 'self' http:\/\/127\.0\.0\.1:\*/.test(html) && /frame-src 'self' http:\/\/127\.0\.0\.1:\*/.test(html)
+    && !/https?:\/\/(?!127\.0\.0\.1)/.test((html.match(/<meta http-equiv="Content-Security-Policy"[^>]+>/) || [''])[0].replace(/https:\/\/github\.com/g, '')),
+  'renderer never injects preview text as markup': js.includes('alvo.innerHTML = r.html')
+    && require('../src/previas-conteudo.js').classificar('/x/a<b>.js').previa === 'codigo',
+  'archive browser lists members without extracting': fs.readFileSync(path.join(root, 'src', 'archives.js'), 'utf8').includes('async function listMembers(')
+    && engine.includes('archivesMod.listMembers(') && js.includes('abrirMembros(archive)'),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

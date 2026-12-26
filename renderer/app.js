@@ -54,6 +54,17 @@ const siText = {
   'At an interval': 'කාල පරතරයකින්', 'Skip files larger than': 'මෙයට වඩා විශාල ගොනු මඟහරින්න',
   'No size limit': 'ප්‍රමාණ සීමාවක් නැත', 'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
   'No files yet.': 'තවම ගොනු නැත.', 'Uploading': 'උඩුගත වෙමින්', 'Downloading': 'බාගත වෙමින්', 'Queued': 'පෝලිමේ', 'Paused': 'විරාම කර ඇත',
+  'Files': 'ගොනු', 'Preview': 'පෙරදසුන', 'Open in the default app': 'පෙරනිමි යෙදුමෙන් විවෘත කරන්න',
+  'This folder is empty.': 'මෙම ෆෝල්ඩරය හිස්ය.', 'Nothing selected.': 'කිසිවක් තෝරා නැත.',
+  'No inline preview for this file': 'මෙම ගොනුව සඳහා යෙදුම තුළ පෙරදසුනක් නැත',
+  'Open it with the app that owns this format. Nothing is uploaded or converted to make a preview.': 'මෙම ආකෘතියට අයත් යෙදුමෙන් එය විවෘත කරන්න. පෙරදසුනක් සඳහා කිසිවක් උඩුගත හෝ පරිවර්තනය නොවේ.',
+  'The text could not be read.': 'පෙළ කියවිය නොහැකි විය.', 'Loading text…': 'පෙළ පූරණය වෙමින්…',
+  'This file looks binary, so it is not shown as text.': 'මෙම ගොනුව binary ලෙස පෙනේ, එබැවින් පෙළ ලෙස නොපෙන්වයි.',
+  'Folders are opened in the Files list, not previewed.': 'ෆෝල්ඩර පෙරදසුන් නොවේ; ඒවා ගොනු ලැයිස්තුවේ විවෘත වේ.',
+  'The archive contents could not be listed.': 'සම්පීඩිත ගොනුවේ අන්තර්ගතය ලැයිස්තුගත කළ නොහැකි විය.',
+  'Browse': 'බලන්න', 'Member': 'අංගය', 'Packed': 'සම්පීඩිත',
+  'The image could not be decoded here. The signed link may have expired — reopen the file.': 'රූපය මෙහි විවෘත කළ නොහැකි විය. අත්සන් කළ සබැඳිය කල් ඉකුත් වන්නට ඇත — නැවත විවෘත කරන්න.',
+  'This format is not decodable by the built-in player. Open it with the default app instead.': 'මෙම ආකෘතිය යෙදුමේ වාදකයට විවෘත කළ නොහැක. පෙරනිමි යෙදුමෙන් විවෘත කරන්න.',
   'Disconnected': 'විසන්ධි වී ඇත', 'Ready to mount': 'සම්බන්ධ කිරීමට සූදානම්', 'Open in Explorer': 'Explorer හි විවෘත කරන්න',
   'Mount drive': 'ඩ්‍රයිව් සම්බන්ධ කරන්න', 'Unmount': 'විසන්ධි කරන්න', 'Letter': 'අකුර', 'Drive letter': 'ඩ්‍රයිව් අකුර', 'The default drive letter is T:. Change it here. If the drive is already mounted, saving will briefly remount it using the new letter.': 'පෙරනිමි ඩ්‍රයිව් අකුර T: යි. එය මෙහි වෙනස් කරන්න. ඩ්‍රයිව් එක දැනට සම්බන්ධ කර ඇත්නම්, සුරැකීමේදී නව අකුරෙන් නැවත සම්බන්ධ වේ.', 'Open': 'විවෘත කරන්න'
 
@@ -319,7 +330,11 @@ function renderArchives(s) {
       const job = await chamar(extract, 'extractArchive', archive.entryPath);
       if (job) toast(`Extraction started: ${archive.name}`);
     };
-    actions.append(test, open, extract); row.append(info, actions); list.appendChild(row);
+    const browse = document.createElement('button'); browse.className = 'sec'; browse.textContent = 'Browse';
+    browse.disabled = !archiveExtractor || !s.mounted;
+    browse.title = !s.mounted ? 'Mount the drive first' : (!archiveExtractor ? 'Install 7-Zip or WinRAR' : 'List the archive members without extracting anything');
+    browse.onclick = () => abrirMembros(archive);
+    actions.append(browse, test, open, extract); row.append(info, actions); list.appendChild(row);
   }
   const more = $('archiveMore');
   more.classList.toggle('oculto', archives.length <= 4);
@@ -393,6 +408,203 @@ $('archiveSearch').addEventListener('input', () => {
   archiveListExpanded = false;
   if (estado) renderArchives(estado);
 });
+
+// ---------- files browser and previews (phase 5) ----------
+let pastaAtual = null;       // path shown in the Files card
+let pastaCarregando = false;
+let pastaTentada = false;   // a listing was attempted; render() must not retry on every log tick
+let previaCaminho = null;    // file open in the preview dialog
+const rotuloPrevia = {
+  imagem: 'Image', video: 'Video', audio: 'Audio', pdf: 'PDF', texto: 'Text',
+  codigo: 'Source code', markdown: 'Markdown', arquivo: 'File', pasta: 'Folder',
+};
+
+function linhaArquivo(entrada) {
+  const row = document.createElement('div');
+  row.className = 'file-result';
+  const nome = document.createElement('span');
+  nome.className = 'file-path';
+  nome.textContent = (entrada.type === 'dir' ? '📁 ' : '') + entrada.name;
+  const detalhe = document.createElement('small');
+  detalhe.textContent = entrada.type === 'dir' ? 'folder' : `${fmt(entrada.size)} · ${rotuloPrevia[entrada.previa] || 'File'}`;
+  const botao = document.createElement('button');
+  botao.className = entrada.type === 'dir' ? 'sec' : 'prim';
+  botao.textContent = entrada.type === 'dir' ? 'Open' : 'Preview';
+  botao.onclick = () => (entrada.type === 'dir' ? abrirPasta(entrada.path) : abrirPrevia(entrada.path));
+  nome.style.cursor = 'pointer';
+  nome.onclick = botao.onclick;
+  row.append(nome, detalhe, botao);
+  if (entrada.type === 'file') {
+    const abrir = document.createElement('button');
+    abrir.className = 'sec'; abrir.textContent = 'Open';
+    abrir.title = 'Open with the Windows app that owns this file type (needs the drive mounted)';
+    abrir.onclick = async () => { const x = await chamar(abrir, 'openDriveFile', entrada.path); if (typeof x === 'string' && x) toast(x, true); };
+    const hist = document.createElement('button');
+    hist.className = 'sec'; hist.textContent = 'History';
+    hist.onclick = () => abrirVersoes(entrada.path);
+    row.append(abrir, hist);
+  }
+  return row;
+}
+
+async function abrirPasta(caminho = '/') {
+  const lista = $('filesLista');
+  if (!lista || pastaCarregando) return;
+  pastaCarregando = true;
+  pastaTentada = true;
+  lista.setAttribute('aria-busy', 'true');
+  const r = await chamar(null, 'listFolder', caminho);
+  pastaCarregando = false;
+  lista.setAttribute('aria-busy', 'false');
+  if (!r) { lista.innerHTML = '<p class="vazio">Could not read that folder. Mount the drive or refresh.</p>'; return; }
+  pastaAtual = r.path;
+  const trilha = $('filesBreadcrumb');
+  trilha.replaceChildren();
+  r.breadcrumb.forEach((parte, i) => {
+    if (i) { const sep = document.createElement('span'); sep.textContent = ' / '; sep.className = 'dica'; trilha.appendChild(sep); }
+    const b = document.createElement('button');
+    b.className = 'link'; b.textContent = parte.name;
+    b.onclick = () => abrirPasta(parte.path);
+    trilha.appendChild(b);
+  });
+  lista.replaceChildren();
+  if (!r.entries.length) { lista.innerHTML = '<p class="vazio">This folder is empty.</p>'; return; }
+  const resumo = document.createElement('p');
+  resumo.className = 'dica';
+  resumo.textContent = `${r.total} item(s) · ${r.entries.filter((x) => x.type === 'dir').length} folder(s)`;
+  lista.appendChild(resumo);
+  for (const entrada of r.entries) lista.appendChild(linhaArquivo(entrada));
+}
+
+function metaPrevia(info) {
+  return [rotuloPrevia[info.previa] || 'File', info.mime, info.size ? fmt(info.size) : '',
+    info.mtime ? new Date(info.mtime).toLocaleString() : ''].filter(Boolean).join(' · ');
+}
+
+function cartaoSemPrevia(info, motivo) {
+  const caixa = document.createElement('div');
+  caixa.className = 'previa-fallback';
+  const titulo = document.createElement('b');
+  titulo.textContent = 'No inline preview for this file';
+  const texto = document.createElement('p');
+  texto.textContent = motivo || 'Open it with the app that owns this format. Nothing is uploaded or converted to make a preview.';
+  const meta = document.createElement('p');
+  meta.className = 'dica';
+  meta.textContent = metaPrevia(info);
+  caixa.append(titulo, texto, meta);
+  return caixa;
+}
+
+async function abrirPrevia(caminho) {
+  previaCaminho = caminho;
+  const dlg = $('dlgPreview');
+  const corpo = $('previewCorpo');
+  $('dlgPreviewTitulo').textContent = caminho.slice(caminho.lastIndexOf('/') + 1);
+  $('previewMeta').textContent = 'Reading the preview…';
+  corpo.replaceChildren();
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  const info = await chamar(null, 'previewInfo', caminho);
+  if (!info) { corpo.appendChild(cartaoSemPrevia({ previa: 'arquivo', size: 0 }, 'The file could not be read from the index.')); return; }
+  $('previewMeta').textContent = metaPrevia(info);
+  const tipo = info.previa;
+  if (tipo === 'imagem') {
+    const img = document.createElement('img');
+    img.className = 'previa-imagem'; img.alt = caminho; img.src = info.url;
+    img.onerror = () => corpo.replaceChildren(cartaoSemPrevia(info, 'The image could not be decoded here. The signed link may have expired — reopen the file.'));
+    corpo.appendChild(img);
+    return;
+  }
+  if (tipo === 'video' || tipo === 'audio') {
+    const media = document.createElement(tipo === 'video' ? 'video' : 'audio');
+    media.controls = true; media.src = info.url; media.preload = 'metadata';
+    if (tipo === 'video') media.className = 'previa-video';
+    media.onerror = () => corpo.replaceChildren(cartaoSemPrevia(info, 'This format is not decodable by the built-in player. Open it with the default app instead.'));
+    corpo.appendChild(media);
+    return;
+  }
+  if (tipo === 'pdf') {
+    const frame = document.createElement('iframe');
+    frame.className = 'previa-pdf'; frame.title = caminho; frame.src = info.url;
+    corpo.appendChild(frame);
+    return;
+  }
+  if (tipo === 'texto' || tipo === 'codigo' || tipo === 'markdown') {
+    corpo.innerHTML = '<p class="vazio">Loading text…</p>';
+    const r = await chamar(null, 'previewText', caminho);
+    if (!r) { corpo.replaceChildren(cartaoSemPrevia(info, 'The text could not be read.')); return; }
+    if (r.binario) { corpo.replaceChildren(cartaoSemPrevia(info, 'This file looks binary, so it is not shown as text.')); return; }
+    corpo.replaceChildren();
+    const alvo = document.createElement(tipo === 'markdown' ? 'article' : 'pre');
+    alvo.className = tipo === 'markdown' ? 'previa-md' : 'previa-codigo';
+    // Both helpers escape their input; the renderer never sees raw markup from the file.
+    alvo.innerHTML = r.html || '';
+    corpo.appendChild(alvo);
+    if (r.truncado) {
+      const aviso = document.createElement('p');
+      aviso.className = 'dica';
+      aviso.textContent = `Showing the first ${fmt(r.lido)} of ${fmt(info.size)}. Open the file with the default app to read the rest.`;
+      corpo.appendChild(aviso);
+    }
+    return;
+  }
+  corpo.appendChild(cartaoSemPrevia(info, tipo === 'pasta' ? 'Folders are opened in the Files list, not previewed.' : ''));
+}
+
+$('btPreviewFechar').onclick = () => {
+  const d = $('dlgPreview');
+  if (typeof d.close === 'function') d.close(); else d.removeAttribute('open');
+  $('previewCorpo').replaceChildren();
+  const v = $('previewCorpo').querySelector('video, audio'); if (v) v.pause();
+};
+$('btPreviewAbrir').onclick = async () => {
+  if (!previaCaminho) return;
+  const x = await chamar($('btPreviewAbrir'), 'openDriveFile', previaCaminho);
+  if (typeof x === 'string' && x) toast(x, true);
+};
+$('btPreviewHist').onclick = () => { if (previaCaminho) abrirVersoes(previaCaminho); };
+$('btFilesRaiz').onclick = () => abrirPasta('/');
+
+/** Archive Center > Browse: member list from the 7-Zip/WinRAR listing, nothing extracted. */
+async function abrirMembros(arquivo) {
+  const dlg = $('dlgPreview');
+  const corpo = $('previewCorpo');
+  previaCaminho = null;
+  $('dlgPreviewTitulo').textContent = arquivo.name;
+  $('previewMeta').textContent = 'Reading the archive index…';
+  corpo.replaceChildren();
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  const r = await chamar(null, 'archiveMembers', arquivo.entryPath);
+  if (!r) { corpo.innerHTML = '<p class="vazio">The archive contents could not be listed.</p>'; return; }
+  $('previewMeta').textContent = `${r.memberCount} member(s) · ${fmt(r.unpackedBytes || 0)} unpacked · ${r.extractor === 'winrar' ? 'WinRAR' : '7-Zip'} listing${r.encrypted ? ' · encrypted' : ''}`;
+  corpo.replaceChildren();
+  const tabela = document.createElement('table');
+  tabela.className = 'previa-tabela';
+  const cab = document.createElement('tr');
+  for (const titulo of ['Member', 'Size', 'Packed']) {
+    const th = document.createElement('th'); th.textContent = titulo; cab.appendChild(th);
+  }
+  tabela.appendChild(cab);
+  for (const m of r.members) {
+    const tr = document.createElement('tr');
+    const nome = document.createElement('td'); nome.textContent = m.path;
+    const tam = document.createElement('td'); tam.textContent = m.folder ? 'folder' : fmt(m.size || 0);
+    const pack = document.createElement('td'); pack.textContent = Number.isFinite(m.packedSize) ? fmt(m.packedSize) : '';
+    tr.append(nome, tam, pack); tabela.appendChild(tr);
+  }
+  corpo.appendChild(tabela);
+  if (r.memberCount > r.members.length) {
+    const aviso = document.createElement('p');
+    aviso.className = 'dica';
+    aviso.textContent = `Showing the first ${r.members.length} of ${r.memberCount} members. Extract the archive to see them all.`;
+    corpo.appendChild(aviso);
+  }
+  if (r.missingVolumes && r.missingVolumes.length) {
+    const aviso = document.createElement('p');
+    aviso.className = 'dica';
+    aviso.textContent = 'This set is missing at least one volume, so the listing may be incomplete.';
+    corpo.appendChild(aviso);
+  }
+}
 
 function renderTrash(items = []) {
   const el = $('recycleList'); if (!el) return;
@@ -559,6 +771,8 @@ function render(s) {
       at.appendChild(el);
     }
   }
+  // The Files card loads on first paint after sign-in (and never fights a folder the user opened).
+  if (logado && !pastaAtual && !pastaTentada && !pastaCarregando && telaAtual === 'unidade' && $('filesLista')) abrirPasta('/');
   const log = $('log');
   const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
   log.textContent = s.log.join('\n');
@@ -578,6 +792,7 @@ $('accountSelect').addEventListener('change', async () => {
   qrPedido = false;
   aba = 'qr';
   editandoChave = false;
+  pastaAtual = null; pastaTentada = false;
   if (telaAtual === 'opcoes') carregarOpcoes();
   if (telaAtual === 'sync') carregarConversas();
   if (telaAtual === 'archives') renderArchives(s);
@@ -611,6 +826,7 @@ document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', asy
     const data = await chamar(null, 'archiveCenter');
     if (data) { archiveExtractor = data.extractor; if (estado) render(estado); }
   }
+  if (telaAtual === 'unidade' && estado && (estado.status === 'conectado' || estado.status === 'montado')) abrirPasta(pastaAtual || '/');
   if (estado) render(estado);
 }));
 

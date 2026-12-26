@@ -14,6 +14,7 @@ const canais = [
   'lockStatus', 'lockSet', 'lockOptions', 'lockDisable', 'lockNow', 'lockUnlock',
   'versions', 'restoreVersion', 'deleteVersion',
   'backupInfo', 'backupSave', 'backupNow', 'chooseBackupFolder', 'resolveConflict', 'exportRecoveryKit',
+  'listFolder', 'previewInfo', 'previewText', 'archiveMembers',
 ];
 
 let estadoAtual = { status: 'desconectado', hasApi: false, variante: 'public', accountId: 'default', accounts: [{ id: 'default', name: 'Account 1', letter: 'T', mounted: false }], user: null, qr: null, sync: { pastas: [] }, stats: { bytes: 0, files: 0, dirs: 0 }, freeLetters: ['T', 'U'], letter: 'T', miniaturas: null, previas: null, cifra: null, apiKey: null, winfsp: true, channel: null, activity: [], uploadsPaused: false, recycleBin: [], largestFiles: [], recentFiles: [], theme: 'dark', language: 'en', log: [] };

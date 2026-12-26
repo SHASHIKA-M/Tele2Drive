@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http://127.0.0.1:*; media-src 'self' http://127.0.0.1:*; frame-src 'self' http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:*; style-src 'self'; script-src 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tele2Drive</title>
 <link rel="stylesheet" href="style.css">
@@ -121,6 +121,13 @@
       <h2>Storage overview</h2>
       <p class="dica">Quickly see your indexed storage totals, the largest items, and what changed recently.</p>
       <div class="overview-grid"><div><b>Largest files</b><div id="largestFiles" class="overview-list"></div></div><div><b>Recently added or changed</b><div id="recentFiles" class="overview-list"></div></div></div>
+    </div>
+
+    <div class="cartao">
+      <h2>Files</h2>
+      <p class="dica">Browse the drive without Windows Explorer and open any file in the preview pane. Images, video, audio, PDF, Markdown, source code, logs and CSV render here; other formats open in the app that owns them.</p>
+      <div class="linha"><button class="sec" id="btFilesRaiz">Drive</button><nav id="filesBreadcrumb" class="breadcrumb" aria-label="Folder path"></nav></div>
+      <div id="filesLista" class="file-results" aria-live="polite"><p class="vazio">Loading the drive…</p></div>
     </div>
 
     <div class="drive-lower">
@@ -512,6 +519,20 @@
     <p class="dica">Older versions are previous contents of this file, kept on Telegram so an overwrite can be undone. Restoring keeps today's content as a version too.</p>
     <div id="versoesLista" class="file-results"></div>
     <div class="acoes"><button class="sec" id="btVersoesFechar">Close</button></div>
+  </dialog>
+  <dialog id="dlgPreview" class="dlg dlg-preview" aria-labelledby="dlgPreviewTitulo">
+    <div class="preview-head">
+      <div>
+        <h2 id="dlgPreviewTitulo">Preview</h2>
+        <p class="dica" id="previewMeta"></p>
+      </div>
+      <div class="acoes">
+        <button class="sec" id="btPreviewAbrir">Open in the default app</button>
+        <button class="sec" id="btPreviewHist">History</button>
+        <button class="sec" id="btPreviewFechar">Close</button>
+      </div>
+    </div>
+    <div id="previewCorpo" class="preview-body"><p class="vazio">Nothing selected.</p></div>
   </dialog>
 
 <!-- App lock screen: covers the whole window while the main process refuses other calls. -->

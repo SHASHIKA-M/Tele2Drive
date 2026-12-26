@@ -119,6 +119,23 @@ function validateArchiveMembers(members) {
   return true;
 }
 
+/**
+ * Reads the member list of one archive without extracting anything (Archive Center > Browse).
+ * Read-only, bounded: a listing never writes to disk and times out instead of hanging the window.
+ */
+async function listMembers(extractor, archive, { timeout = 120000 } = {}) {
+  if (!extractor || !extractor.path) throw new Error('No supported 7-Zip or WinRAR command-line extractor was found.');
+  let output;
+  try {
+    const r = await execFileAsync(extractor.path, listingArgs(extractor, archive), { windowsHide: true, timeout, maxBuffer: 64 * 1024 * 1024 });
+    output = `${r.stdout || ''}`;
+  } catch (e) {
+    const detail = `${e.stdout || ''}${e.stderr || ''}`;
+    throw new Error(describeExtractorFailure('listing', detail) || e.message);
+  }
+  return archiveListingDetails(extractor, archive, output);
+}
+
 function archiveListingDetails(extractor, archive, output) {
   if (extractor.kind !== '7zip') return { members: archiveMembersFromListing(extractor, archive, output), unpackedBytes: null, encrypted: null };
   const members = [];
@@ -420,4 +437,4 @@ class ExtractionJobs {
   }
 }
 
-module.exports = { describe, catalog, candidateExecutables, findExtractor, extractionArgs, listingArgs, integrityTestArgs, validateArchiveMembers, archiveMembersFromListing, archiveListingDetails, directoryBytes, availableBytes, ExtractionJobs, controlProcess };
+module.exports = { describe, catalog, listMembers, candidateExecutables, findExtractor, extractionArgs, listingArgs, integrityTestArgs, validateArchiveMembers, archiveMembersFromListing, archiveListingDetails, directoryBytes, availableBytes, ExtractionJobs, controlProcess };

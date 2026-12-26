@@ -66,9 +66,9 @@ the index, the transport and the settings. That changes the value of each idea:
 | Download throttle / scheduled bandwidth window | No | Upload only | candidate (C17) |
 | Automatic splitting > 2 GB | Yes | Yes (>1.9 GB parts) | equal |
 | Optional E2E encryption | `TDE1` AES-256-GCM chunked, PBKDF2 | AES-256-CTR + scrypt/GCM-wrapped key, DPAPI, range-friendly | different trade-offs |
-| HEIC / UTF-16 / Office / CSV / code preview | Yes (in-app) | No (Explorer + installed apps) | see §4 |
-| In-app viewer over the local WebDAV URL | n/a | Possible, not built | candidate (C8) |
-| Archive browse without extracting | Yes (ArchiveExplorer) | Extract only (7-Zip/WinRAR jobs) | candidate (C9) |
+| HEIC / UTF-16 / Office / CSV / code preview | Yes (in-app) | CSV, logs, source and Markdown in-app (0.18.0); Office/HEIC still open in the installed app | still behind for Office/HEIC (a converter would be a new dependency; decided against) |
+| In-app viewer over the local WebDAV URL | n/a | **Yes** — image/video/audio/PDF/text/code/Markdown over a signed, expiring loopback URL (10 min, GET/HEAD, path-bound) | done (C8) |
+| Archive browse without extracting | Yes (ArchiveExplorer) | **Yes** — member list from the 7-Zip/WinRAR listing, nothing extracted (single-member extraction still needs a job) | done (C9) |
 | Drag & drop upload into the app window | Yes | No (Explorer drag & drop only) | candidate (C15) |
 | Move-to picker, batch ops | Yes | Native Explorer | skip |
 | Folder = private channel (two-way) | No | **Yes** (each drive folder can be its own channel) | **ours stronger** |
@@ -164,7 +164,7 @@ Tick what should be built (IDs are enough):
 - [ ] C5 route discovery / fallback
 - [ ] C6 locale bundles + more languages
 - [ ] C7 keyboard shortcuts + command palette
-- [ ] C8 in-app preview window
+- [x] C8 in-app preview window (0.18.0)
 - [ ] C9 archive browse + selective extract
 - [ ] C10 duplicate finder + size breakdown
 - [ ] C11 index health & recovery panel

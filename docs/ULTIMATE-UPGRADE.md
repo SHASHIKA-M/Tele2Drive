@@ -64,13 +64,13 @@ Legend: **✔ done** (already in Tele2Drive) · **◐ partial** · **✗ missing
 | 12 | Automatic backup + folder monitoring | ✗ | `backup/walker`, `scheduler`, `watch` | **P4** `src/backup.js` (snapshot diff → upload) + `src/vigia.js` (fs.watch, debounce), schedule in Options |
 | 13 | Multi-device sync | ◐ 3-way index merge on demand | `sync/remoteSync.ts` delta by channel revision | **P4** revision-aware delta pull + auto-merge timer |
 | 14 | Conflict detection/recovery | ◐ conflicts listed, resolution manual | — | **P4** keep-newest/keep-mine/keep-theirs actions on the conflict list |
-| 15 | PDF preview | ✗ | rich preview extractors | **P5** in-app preview overlay (embedded PDF viewer of the local WebDAV URL) |
+| 15 | PDF preview | ✗ | rich preview extractors | **P5 done** embedded PDF viewer over the signed loopback URL |
 | 16 | Office document preview | ✗ | — | **P5** honest fallback: metadata + "open in Word/Excel/PowerPoint"; no remote converters |
 | 17 | Spreadsheet/presentation viewers | ✗ | — | **P5** embedded viewer for local files only when the OS association exists; otherwise P16 behaviour |
-| 18 | Image + video thumbnails | ◐ Windows thumbcache priming, no in-app grid | `files/thumbnails.ts` | **P5** thumbnail grid from `previas` cache (jpeg/png/webp first 1 MB) |
-| 19 | Audio/video preview | ✗ | — | **P5** `<video>/<audio>` over the local WebDAV range endpoint (already supports Range) |
-| 20 | Archive browsing (ZIP/RAR/7z) | ◐ catalog + member listing for extraction | `zipDownloader`, `channelFileParser` | **P5** Archive Center: browse members before extraction, extract single member |
-| 21 | Source code + Markdown preview | ✗ | `editableTypes`, `langDetect`, `sanitizeHtml` | **P5** own tokenizer-free highlighter (~150 lines) + Markdown subset renderer, HTML-escaped |
+| 18 | Image + video thumbnails | ◐ Windows thumbcache priming, no in-app grid | `files/thumbnails.ts` | **P5 partial** full-size image preview from disk cache; the in-app *grid* still uses the Windows thumbnail pipeline |
+| 19 | Audio/video preview | ✗ | — | **P5 done** `<video>/<audio>` over the signed loopback range endpoint (seeking works) |
+| 20 | Archive browsing (ZIP/RAR/7z) | ◐ catalog + member listing for extraction | `zipDownloader`, `channelFileParser` | **P5 done** Archive Center > Browse (members, sizes, encrypted/missing-volume flags); single-member extraction still goes through a full extract job |
+| 21 | Source code + Markdown preview | ✗ | `editableTypes`, `langDetect`, `sanitizeHtml` | **P5 done** own highlighter + Markdown subset renderer, everything escaped before markup is added |
 | 22 | Biometric/app lock | ◐ PIN lock, idle + lock-screen trigger | `appLock.ts` passcode **or** Windows Hello | **P6** Windows Hello unlock via WinRT UserConsentVerifier when available, PIN stays the fallback |
 | 23 | Storage analytics | ✔ storage overview, largest/recent, per-account history | `recalculateStorage.ts` | keep; **P8** add duplicate-waste + version-waste counters |
 | 24 | Dark/light themes | ✔ | — | keep |
@@ -139,8 +139,8 @@ Phase status is tracked in §7.
 | P2 | done — encrypt-then-MAC per part, integrity check authenticates, key fingerprint + recovery kit, `test/test-cifra-autenticada.js` |
 | P3 | done — `src/dedupe.js` (SHA-256 dedupe with no re-upload on hit), `src/versoes.js` (bounded version history, restore/delete), Options card, History dialog, `test/test-dedupe-versoes.js`, `test/test-dedupe-upload.js` |
 | P4 | done — `src/backup.js` (manifest + plan + restore preview), `src/vigia.js` (coalesced watcher), `src/checkpoints.js` + `src/envio-local.js` (resumable, hash-first local uploads that dedupe before sending), `src/sync-remoto.js` (auto pull decision + conflict actions), Options/Sync UI, `test/test-backup-sync.js`, `test/test-envio-local.js` |
-| P5…P8 | next: previews (PDF/image/AV/markdown/source) + archive browsing, Windows Hello unlock, Android contract, perf/polish/release candidate |
+| P5 | done — `src/previas-conteudo.js` (classification, binary sniff, bounded range-read text, escaping highlighter + Markdown subset), `DriveServer.previewUrl/_previewValido` (HMAC of path + expiry, loopback, GET/HEAD only), preview dialog (image/video/audio/PDF/text/code/Markdown with honest fallback), Files list with breadcrumb, Archive Center **Browse** via `archives.listMembers()`, `test/test-previa-conteudo.js`, `test/test-previa-url.js` |
+| P6…P8 | next: Windows Hello unlock, Android contract (`docs/ANDROID-API.md`), perf/polish/release candidate |
 
-In-app file browser (item 1/2 of §2) is delivered in P3 as the search/History surface plus Options;
-the full tree browser arrives with the preview overlay in P5, because both share the same folder
-listing.
+In-app file browser (item 1/2 of §2) was started in P3 (search/History surface plus Options) and completed in P5:
+the Drive tab lists folders with a breadcrumb and opens files in the preview dialog, both fed by `listFolder()`.
