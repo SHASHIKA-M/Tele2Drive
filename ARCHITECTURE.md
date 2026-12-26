@@ -77,6 +77,22 @@ request handler accepts `pt` only for `GET`/`HEAD` and only when the signature m
 with the process. The renderer CSP allows `127.0.0.1` for `img-src`, `media-src`, `frame-src` and `connect-src` and
 nothing else beyond `'self'`/`data:`.
 
+## Windows Hello unlock
+
+The app lock owns the state machine: `lockState.locked` flips only through `lockApp()` and back only through
+`unlockApp(pin)` or `unlockAppHello()`, and both share `concluirDesbloqueio()` so the remount, tray, state push and
+logging cannot drift apart. `unlockAppHello()` refuses when Hello is off (`config.lock.hello`) and treats anything but
+the OS verdict "Verified" as a failure — the process never decides success from its own guess. The PIN record is never
+removed when Hello is turned on, and turning Hello on requires the current PIN.
+
+`src/hello.js` is the only place that talks to Windows: it builds a PowerShell script for
+`Windows.Security.Credentials.UI.UserConsentVerifier`, ships it as an EncodedCommand (base64 UTF-16LE, so no shell
+quoting), runs it with `windowsHide` and a timeout, and parses one tagged line (`T2D:AVAILABILITY=…` /
+`T2D:RESULT=…`). Availability results (`DeviceNotPresent`, `NotConfiguredForUser`, `DisabledByPolicy`, `DeviceBusy`) and
+verification results (`Canceled`, `RetriesExhausted`, …) are mapped to sentences the user can act on. The probe is
+cached for 60 s, de-duplicated across concurrent callers, and never throws; on non-Windows platforms no process is
+spawned at all.
+
 ## Security boundaries
 
 The renderer receives only fixed IPC methods through `preload.js`. It cannot supply an executable path or raw command line. The main process chooses a destination using Electron's native directory dialog; the engine confirms the target is a directory and the archive path is still indexed. Child processes are launched with argument arrays and `shell: false` (the default). Archive catalog names are rendered with `textContent`.

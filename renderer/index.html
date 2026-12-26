@@ -408,7 +408,13 @@
           </select></label>
         </div>
         <label class="chave"><input type="checkbox" id="lockUnmountOn"> Unmount the drive while the window is locked</label>
+        <div class="linha">
+          <label>Windows Hello<input id="lockHelloPin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN, only needed to turn it on"></label>
+          <label class="chave"><input type="checkbox" id="lockHelloOn"> Unlock with Windows Hello (fingerprint, face or Windows PIN)</label>
+        </div>
+        <p class="dica" id="lockHelloEstado"></p>
         <div class="acoes">
+          <button class="sec" id="btLockHelloSalvar" type="button">Save Windows Hello</button>
           <button class="sec" id="btLockSalvarOpcoes" type="button">Save lock options</button>
           <button class="prim" id="btLockAgora" type="button">Lock now</button>
         </div>
@@ -550,6 +556,8 @@
     </div>
     <p class="erro-inline oculto" id="erroPin"></p>
     <button class="prim" id="btDesbloquear" type="button">Unlock</button>
+    <button class="sec oculto" id="btDesbloquearHello" type="button">Unlock with Windows Hello</button>
+    <p class="dica" id="helloEstadoBloqueio"></p>
     <p class="dica">Forgot the PIN? See Options › App lock for how to remove the lock from the data folder.</p>
   </div>
 </div>

@@ -5,11 +5,12 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { winfspInstalled, freeLetters } = require('./src/mount');
 const { isUnconnectedAccountProfile } = require('./src/account-profile');
 const atualizacao = require('./src/atualizacao');
 const appLock = require('./src/app-lock');
+const helloMod = require('./src/hello');
 const proxyModule = require('./src/proxy');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
@@ -118,12 +119,17 @@ function saveConfig(cfg) { return saveConfigFile(configFile, cfg); }
 // The PIN hash lives in the primary profile config, so every Telegram account shares one lock.
 const lockState = { locked: false, since: 0, mountedLetter: null };
 const lockAttempts = new appLock.AttemptLimiter();
+// Windows Hello is a second unlock path next to the PIN; see src/hello.js for the safety rules.
+const hello = helloMod.criar({ exec: (arquivo, args, opcoes) => new Promise((resolve, reject) => {
+  execFile(arquivo, args, opcoes, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stdout, stderr })) : resolve({ stdout, stderr })));
+}), log: (m) => registrar(m) });
 let lockWatcher = null;
 
 function lockProfile() { return accountProfiles.get('default') || null; }
 function lockConfig() { const p = lockProfile(); return p ? p.config : config; }
 function saveLockConfig() { const p = lockProfile(); if (p) p.engine.saveConfig(p.config); }
 function activeLock() { return appLock.readLock(lockConfig()); }
+let helloEstado = null;   // cached availability probe, refreshed by helloInfo and the Options screen
 function lockPublic() {
   const l = activeLock();
   return {
@@ -131,6 +137,9 @@ function lockPublic() {
     locked: lockState.locked,
     autoLockMinutes: l.autoLockMinutes,
     unmountWhenLocked: l.unmountWhenLocked,
+    hello: l.hello,
+    helloDisponivel: !!(helloEstado && helloEstado.disponivel),
+    helloMotivo: helloEstado ? helloEstado.motivo : null,
     retryAfterMs: lockAttempts.retryAfterMs(),
     remainingAttempts: lockAttempts.remainingAttempts,
   };
@@ -160,6 +169,10 @@ async function lockApp(reason = 'manual') {
   lockState.since = Date.now();
   lockState.mountedLetter = engine && engine.mounter.letter ? engine.mounter.letter : null;
   lockAttempts.registerSuccess();
+  // The lock screen decides whether to offer Windows Hello; probe it (cached) and refresh the view.
+  if (l.hello) {
+    hello.disponibilidade().then((r) => { helloEstado = r; if (lockState.locked) sendActiveState(); }).catch(() => {});
+  }
   registrar(`App lock: locked (${reason})`);
   if (l.unmountWhenLocked && engine && engine.mounter.letter) {
     await engine.unmount().catch((e) => engine.log('Unmount while locking failed:', e.message));
@@ -182,13 +195,36 @@ async function unlockApp(pin) {
       : `Wrong PIN. ${lockAttempts.remainingAttempts} attempt(s) left.`);
   }
   lockAttempts.registerSuccess();
+  return concluirDesbloqueio('App lock: unlocked');
+}
+
+/** Shared tail of every unlock path (PIN or Windows Hello). */
+function concluirDesbloqueio(motivo) {
   const letra = lockState.mountedLetter;
   lockState.locked = false; lockState.mountedLetter = null; lockState.since = 0;
-  registrar('App lock: unlocked');
+  registrar(motivo);
   sendActiveState();
   updateTray();
   if (letra) doMount(letra).catch((e) => engine && engine.log('Remount after unlock failed:', e.message));
   return { unlocked: true, lock: lockPublic(), remounted: !!letra };
+}
+
+/**
+ * Unlocks the window after Windows Hello verified the user. The OS is the only judge here: a result
+ * other than "Verified" leaves the lock in place. Hello is not rate-limited by our PIN throttle,
+ * because Windows applies its own retry policy and the prompt cannot be used to guess the PIN.
+ */
+async function unlockAppHello() {
+  const l = activeLock();
+  if (!l.enabled || !lockState.locked) { lockState.locked = false; return { unlocked: true, lock: lockPublic() }; }
+  if (!l.hello) throw new Error('Windows Hello unlock is off. Enter your PIN.');
+  const r = await hello.verificar('Unlock Tele2Drive');
+  if (!r.ok) {
+    registrar('App lock: Windows Hello refused');
+    throw new Error(r.motivo || 'Windows Hello did not confirm your identity. Use your PIN.');
+  }
+  lockAttempts.registerSuccess();
+  return concluirDesbloqueio('App lock: unlocked with Windows Hello');
 }
 function startLockWatcher() {
   if (lockWatcher) return;
@@ -566,7 +602,7 @@ function traduz(e) {
 
 // While the app is locked only the lock itself and a redacted state snapshot are reachable: every
 // other renderer call is refused here, not merely hidden in the interface.
-const ALLOWED_WHILE_LOCKED = new Set(['estado', 'lockStatus', 'lockUnlock', 'lockNow']);
+const ALLOWED_WHILE_LOCKED = new Set(['estado', 'lockStatus', 'lockUnlock', 'lockUnlockHello', 'helloInfo', 'lockNow']);
 const invokeHandle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, listener) => invokeHandle(channel, async (e, ...args) => {
   if (lockState.locked && !ALLOWED_WHILE_LOCKED.has(channel)) {
@@ -909,3 +945,21 @@ ipcMain.handle('lockNow', wrap(async () => {
   return lockPublic();
 }));
 ipcMain.handle('lockUnlock', wrap((pin) => unlockApp(pin)));
+ipcMain.handle('lockUnlockHello', wrap(() => unlockAppHello()));
+ipcMain.handle('helloInfo', wrap(async (forcar) => {
+  helloEstado = await hello.disponibilidade({ forcar: forcar === true });
+  return { ...helloEstado, ativo: activeLock().hello };
+}));
+ipcMain.handle('helloAtivar', wrap(async (pin, ativo) => {
+  const l = activeLock();
+  if (!l.enabled) throw new Error('Turn on the app lock before using Windows Hello.');
+  if (ativo === true) {
+    if (!appLock.verifyPin(l.record, pin)) throw new Error('Enter your PIN to turn on Windows Hello unlock.');
+    helloEstado = await hello.disponibilidade({ forcar: true });
+    if (!helloEstado.disponivel) throw new Error(helloEstado.motivo || 'Windows Hello is not available on this PC.');
+  }
+  const pub = appLock.setHello(lockConfig(), ativo === true);
+  saveLockConfig();
+  if (engine) { engine.log(pub.hello ? 'Windows Hello unlock on.' : 'Windows Hello unlock off.'); engine._emit(); }
+  return { ...pub, helloDisponivel: !!(helloEstado && helloEstado.disponivel), helloMotivo: helloEstado ? helloEstado.motivo : null };
+}));

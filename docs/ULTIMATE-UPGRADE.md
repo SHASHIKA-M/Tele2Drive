@@ -71,7 +71,7 @@ Legend: **✔ done** (already in Tele2Drive) · **◐ partial** · **✗ missing
 | 19 | Audio/video preview | ✗ | — | **P5 done** `<video>/<audio>` over the signed loopback range endpoint (seeking works) |
 | 20 | Archive browsing (ZIP/RAR/7z) | ◐ catalog + member listing for extraction | `zipDownloader`, `channelFileParser` | **P5 done** Archive Center > Browse (members, sizes, encrypted/missing-volume flags); single-member extraction still goes through a full extract job |
 | 21 | Source code + Markdown preview | ✗ | `editableTypes`, `langDetect`, `sanitizeHtml` | **P5 done** own highlighter + Markdown subset renderer, everything escaped before markup is added |
-| 22 | Biometric/app lock | ◐ PIN lock, idle + lock-screen trigger | `appLock.ts` passcode **or** Windows Hello | **P6** Windows Hello unlock via WinRT UserConsentVerifier when available, PIN stays the fallback |
+| 22 | Biometric/app lock | ◐ PIN lock, idle + lock-screen trigger | `appLock.ts` passcode **or** Windows Hello | **P6 done** Windows Hello through WinRT `UserConsentVerifier` (PowerShell EncodedCommand), PIN stays the fallback and is required to switch it on |
 | 23 | Storage analytics | ✔ storage overview, largest/recent, per-account history | `recalculateStorage.ts` | keep; **P8** add duplicate-waste + version-waste counters |
 | 24 | Dark/light themes | ✔ | — | keep |
 | 25 | Multi-language incl. Sinhala | ✔ English + Sinhala | 11 locales | keep; every new string goes through the same map |
@@ -140,7 +140,8 @@ Phase status is tracked in §7.
 | P3 | done — `src/dedupe.js` (SHA-256 dedupe with no re-upload on hit), `src/versoes.js` (bounded version history, restore/delete), Options card, History dialog, `test/test-dedupe-versoes.js`, `test/test-dedupe-upload.js` |
 | P4 | done — `src/backup.js` (manifest + plan + restore preview), `src/vigia.js` (coalesced watcher), `src/checkpoints.js` + `src/envio-local.js` (resumable, hash-first local uploads that dedupe before sending), `src/sync-remoto.js` (auto pull decision + conflict actions), Options/Sync UI, `test/test-backup-sync.js`, `test/test-envio-local.js` |
 | P5 | done — `src/previas-conteudo.js` (classification, binary sniff, bounded range-read text, escaping highlighter + Markdown subset), `DriveServer.previewUrl/_previewValido` (HMAC of path + expiry, loopback, GET/HEAD only), preview dialog (image/video/audio/PDF/text/code/Markdown with honest fallback), Files list with breadcrumb, Archive Center **Browse** via `archives.listMembers()`, `test/test-previa-conteudo.js`, `test/test-previa-url.js` |
-| P6…P8 | next: Windows Hello unlock, Android contract (`docs/ANDROID-API.md`), perf/polish/release candidate |
+| P6 | done — `src/hello.js` (availability + verification through WinRT, cached probe, escaped EncodedCommand), `lockUnlockHello`/`helloInfo`/`helloAtivar`, lock-screen button and Options toggle, `test/test-hello.js` |
+| P7…P8 | next: Android contract (`docs/ANDROID-API.md`), perf/polish/release candidate |
 
 In-app file browser (item 1/2 of §2) was started in P3 (search/History surface plus Options) and completed in P5:
 the Drive tab lists folders with a breadcrumb and opens files in the preview dialog, both fed by `listFolder()`.

@@ -81,10 +81,10 @@ the index, the transport and the settings. That changes the value of each idea:
 
 | Capability | TeleDrive (ref) | Tele2Drive (ours) | Verdict |
 |---|---|---|---|
-| App lock | PIN **or** device biometrics (Windows Hello, Touch ID) | PIN only (0.16.0), scrypt, throttle, IPC redaction, drive unmount | candidate (C12) |
+| App lock | PIN **or** device biometrics (Windows Hello, Touch ID) | PIN (0.16.0) + Windows Hello as an extra path (0.19.0), scrypt, throttle, IPC redaction, drive unmount | equal (Touch ID would need a macOS build) |
 | Idle auto-lock / lock on OS lock | Yes | Yes (0.16.0) | equal |
 | Local secret storage | Tauri Stronghold vault | Windows DPAPI (or local AES-GCM fallback) | equal |
-| Biometric unlock | Yes | No | candidate (C12) |
+| Biometric unlock | Yes | **Yes** — Windows Hello (fingerprint/face/Windows PIN) as an extra path next to the app-lock PIN (0.19.0) | done (C12) |
 | Keyboard shortcuts | Yes (hook) | No | candidate (C7) |
 | Command palette | No | No | candidate (C7) |
 | Ranked fuzzy search + filters | Yes | **Yes (0.16.0)**, inline filters too | equal |
@@ -168,7 +168,7 @@ Tick what should be built (IDs are enough):
 - [ ] C9 archive browse + selective extract
 - [ ] C10 duplicate finder + size breakdown
 - [ ] C11 index health & recovery panel
-- [ ] C12 Windows Hello unlock
+- [x] C12 Windows Hello unlock (0.19.0)
 - [ ] C13 persisted activity timeline
 - [ ] C14 "what's new" dialog
 - [ ] C15 drag & drop into the app window

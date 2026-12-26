@@ -113,6 +113,16 @@ const checks = {
     && require('../src/previas-conteudo.js').classificar('/x/a<b>.js').previa === 'codigo',
   'archive browser lists members without extracting': fs.readFileSync(path.join(root, 'src', 'archives.js'), 'utf8').includes('async function listMembers(')
     && engine.includes('archivesMod.listMembers(') && js.includes('abrirMembros(archive)'),
+  'Windows Hello unlock wired': ['lockUnlockHello', 'helloInfo', 'helloAtivar']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && stub.includes(`'${k}'`) && preload.includes(`${k === 'lockUnlockHello' ? 'lockDesbloquearHello' : k}: call('${k}')`))
+    && fs.existsSync(path.join(root, 'src', 'hello.js'))
+    && main.includes('async function unlockAppHello()') && main.includes('Shared tail of every unlock path')
+    && htmlIds.has('btDesbloquearHello') && htmlIds.has('lockHelloOn') && htmlIds.has('btLockHelloSalvar')
+    && js.includes("api.lockDesbloquearHello()") && js.includes("chamar($('btLockHelloSalvar'), 'helloAtivar'"),
+  'Windows Hello helper is encoded and hidden': fs.readFileSync(path.join(root, 'src', 'hello.js'), 'utf8').includes('UserConsentVerifier')
+    && fs.readFileSync(path.join(root, 'src', 'hello.js'), 'utf8').includes("'-EncodedCommand'")
+    && fs.readFileSync(path.join(root, 'src', 'hello.js'), 'utf8').includes('windowsHide: true')
+    && /hello: raw\.hello === true/.test(fs.readFileSync(path.join(root, 'src', 'app-lock.js'), 'utf8')),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

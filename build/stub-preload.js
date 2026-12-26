@@ -12,6 +12,7 @@ const canais = [
   'verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao',
   'proxyInfo', 'proxySalvar', 'proxyTestar', 'proxyLink',
   'lockStatus', 'lockSet', 'lockOptions', 'lockDisable', 'lockNow', 'lockUnlock',
+  'lockUnlockHello', 'helloInfo', 'helloAtivar',
   'versions', 'restoreVersion', 'deleteVersion',
   'backupInfo', 'backupSave', 'backupNow', 'chooseBackupFolder', 'resolveConflict', 'exportRecoveryKit',
   'listFolder', 'previewInfo', 'previewText', 'archiveMembers',

@@ -56,11 +56,15 @@ assert.strictEqual(lock.autoLockMinutes(7), lock.DEFAULT_AUTO_LOCK, 'unknown val
 
 // --- config plumbing ----------------------------------------------------------------------
 const config = {};
-assert.deepStrictEqual(lock.publicLock(config), { enabled: false, autoLockMinutes: lock.DEFAULT_AUTO_LOCK, unmountWhenLocked: true });
+assert.deepStrictEqual(lock.publicLock(config), { enabled: false, autoLockMinutes: lock.DEFAULT_AUTO_LOCK, unmountWhenLocked: true, hello: false });
 assert.throws(() => lock.updateLockOptions(config, { autoLockMinutes: 5 }), /App lock is off/);
 
 const on = lock.writeLock(config, { pin: '7391', autoLockMinutes: 15, unmountWhenLocked: false });
-assert.deepStrictEqual(on, { enabled: true, autoLockMinutes: 15, unmountWhenLocked: false });
+assert.deepStrictEqual(on, { enabled: true, autoLockMinutes: 15, unmountWhenLocked: false, hello: false });
+// Windows Hello is an extra unlock path, off until the user turns it on (0.19.0).
+assert.strictEqual(lock.setHello(config, true).hello, true);
+assert.strictEqual(lock.publicLock(config).hello, true);
+assert.strictEqual(lock.setHello(config, false).hello, false);
 assert.strictEqual(config.lock.enabled, true);
 assert.strictEqual(lock.verifyPin(lock.readLock(config).record, '7391'), true);
 assert.ok(!JSON.stringify(lock.publicLock(config)).includes('7391'), 'the PIN is never stored in clear text');

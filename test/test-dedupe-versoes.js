@@ -10,7 +10,15 @@ const dedupe = require('../src/dedupe');
 const versoes = require('../src/versoes');
 
 let n = 0;
-const ok = (name, fn) => { fn(); n++; console.log(`ok ${n} - ${name}`); };
+const pendentes = [];
+// A step may return a promise (async file hashing); it is awaited before the temp folder is removed,
+// otherwise a late write/open races the cleanup and shows up as an unhandled rejection.
+const ok = (name, fn) => {
+  const r = fn();
+  n++;
+  console.log(`ok ${n} - ${name}`);
+  if (r && typeof r.then === 'function') pendentes.push(r);
+};
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't2d-dedupe-'));
 const novoIndice = (nome) => {
@@ -200,7 +208,7 @@ ok('a hard cap on paths protects the metadata', () => {
   assert.ok(Object.keys(idx.meta.versoes).length <= 5000);
 });
 
-Promise.all([]).then(() => {
+Promise.all(pendentes).then(() => {
   fs.rmSync(dir, { recursive: true, force: true });
   console.log(`\n${n} checks passed`);
 }).catch((e) => { console.error(e); process.exit(1); });

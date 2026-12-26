@@ -54,6 +54,9 @@ const siText = {
   'At an interval': 'කාල පරතරයකින්', 'Skip files larger than': 'මෙයට වඩා විශාල ගොනු මඟහරින්න',
   'No size limit': 'ප්‍රමාණ සීමාවක් නැත', 'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
   'No files yet.': 'තවම ගොනු නැත.', 'Uploading': 'උඩුගත වෙමින්', 'Downloading': 'බාගත වෙමින්', 'Queued': 'පෝලිමේ', 'Paused': 'විරාම කර ඇත',
+  'Unlock with Windows Hello': 'Windows Hello සමඟ අගුල හරින්න', 'Windows Hello': 'Windows Hello',
+  'Save Windows Hello': 'Windows Hello සුරකින්න',
+  'Unlock with Windows Hello (fingerprint, face or Windows PIN)': 'Windows Hello සමඟ අගුල හරින්න (ඇඟිලි සලකුණ, මුහුණ හෝ Windows PIN)',
   'Files': 'ගොනු', 'Preview': 'පෙරදසුන', 'Open in the default app': 'පෙරනිමි යෙදුමෙන් විවෘත කරන්න',
   'This folder is empty.': 'මෙම ෆෝල්ඩරය හිස්ය.', 'Nothing selected.': 'කිසිවක් තෝරා නැත.',
   'No inline preview for this file': 'මෙම ගොනුව සඳහා යෙදුම තුළ පෙරදසුනක් නැත',
@@ -457,10 +460,11 @@ async function abrirPasta(caminho = '/') {
   pastaCarregando = false;
   lista.setAttribute('aria-busy', 'false');
   if (!r) { lista.innerHTML = '<p class="vazio">Could not read that folder. Mount the drive or refresh.</p>'; return; }
-  pastaAtual = r.path;
+  pastaAtual = r.path || caminho;
+  const trilhaDados = Array.isArray(r.breadcrumb) && r.breadcrumb.length ? r.breadcrumb : [{ name: 'Drive', path: '/' }];
   const trilha = $('filesBreadcrumb');
   trilha.replaceChildren();
-  r.breadcrumb.forEach((parte, i) => {
+  trilhaDados.forEach((parte, i) => {
     if (i) { const sep = document.createElement('span'); sep.textContent = ' / '; sep.className = 'dica'; trilha.appendChild(sep); }
     const b = document.createElement('button');
     b.className = 'link'; b.textContent = parte.name;
@@ -468,12 +472,13 @@ async function abrirPasta(caminho = '/') {
     trilha.appendChild(b);
   });
   lista.replaceChildren();
-  if (!r.entries.length) { lista.innerHTML = '<p class="vazio">This folder is empty.</p>'; return; }
+  const entradas = Array.isArray(r.entries) ? r.entries : [];
+  if (!entradas.length) { lista.innerHTML = '<p class="vazio">This folder is empty.</p>'; return; }
   const resumo = document.createElement('p');
   resumo.className = 'dica';
-  resumo.textContent = `${r.total} item(s) · ${r.entries.filter((x) => x.type === 'dir').length} folder(s)`;
+  resumo.textContent = `${Number.isFinite(r.total) ? r.total : entradas.length} item(s) · ${entradas.filter((x) => x.type === 'dir').length} folder(s)`;
   lista.appendChild(resumo);
-  for (const entrada of r.entries) lista.appendChild(linhaArquivo(entrada));
+  for (const entrada of entradas) lista.appendChild(linhaArquivo(entrada));
 }
 
 function metaPrevia(info) {
@@ -659,9 +664,26 @@ function renderAccountSelector(s) {
   $('accountSelect').classList.toggle('oculto', accounts.length < 2);
 }
 
+let helloPedido = false;
+/** Asks the main process for the cached Windows Hello state; render() stays synchronous. */
+function pedirHelloInfo(forcar = false) {
+  if (helloPedido && !forcar) return;
+  helloPedido = true;
+  chamar(null, 'helloInfo', forcar).then((r) => {
+    if (!r || !estado) return;
+    if (estado.lock) { estado.lock.helloDisponivel = !!r.disponivel; estado.lock.helloMotivo = r.motivo || null; }
+    if (estado.locked) mostrarBloqueio(estado.lock || {});
+    else renderLock(estado.lock);
+  }).catch(() => {});
+}
+
 function render(s) {
   estado = s;
-  if (s && s.locked) { mostrarBloqueio(s.lock || { locked: true }); return; }
+  if (s && s.locked) {
+    mostrarBloqueio(s.lock || { locked: true });
+    if (s.lock && s.lock.hello) pedirHelloInfo();
+    return;
+  }
   esconderBloqueio();
   renderAccountSelector(s);
   document.body.classList.toggle('light', s.theme === 'light');
@@ -672,6 +694,7 @@ function render(s) {
   const logado = s.status === 'conectado' || s.status === 'montado';
   renderRota(s.connection);
   renderLock(s.lock);
+  if (s.lock && s.lock.enabled) pedirHelloInfo();
   if (s.versao) $('versaoApp').textContent = 'v' + s.versao;
   // The header carries navigation only after sign-in. Before that the window has a single job —
   // take the app key (public build) or show the QR code — so Options and Log stay out of the way.
@@ -1436,6 +1459,9 @@ function mostrarBloqueio(lock) {
     ? `Too many wrong PINs. Try again in ${Math.ceil(espera / 1000)} seconds.`
     : 'Enter your PIN to continue.';
   $('btDesbloquear').disabled = espera > 0;
+  const helloPronto = !!(lock.hello && lock.helloDisponivel);
+  $('btDesbloquearHello').classList.toggle('oculto', !helloPronto);
+  $('helloEstadoBloqueio').textContent = lock.hello && !lock.helloDisponivel && lock.helloMotivo ? lock.helloMotivo : '';
   if (!jaVisivel) {
     $('pinEntrada').value = '';
     $('erroPin').classList.add('oculto');
@@ -1473,6 +1499,24 @@ async function tentarDesbloquear() {
   } finally { botao.disabled = false; }
 }
 $('btDesbloquear').onclick = tentarDesbloquear;
+$('btDesbloquearHello').onclick = async () => {
+  const botao = $('btDesbloquearHello');
+  const erroEl = $('erroPin');
+  erroEl.classList.add('oculto');
+  botao.disabled = true;
+  try {
+    const r = await api.lockDesbloquearHello();
+    if (!r.ok) {
+      erroEl.textContent = r.error;
+      erroEl.classList.remove('oculto');
+      return;
+    }
+    esconderBloqueio();
+    if (r.data && r.data.remounted) toast('Unlocked. The drive was mounted again.');
+    const s = await chamar(null, 'estado');
+    if (s) render(s);
+  } finally { botao.disabled = false; }
+};
 $('pinEntrada').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tentarDesbloquear(); } });
 $('pinTeclado').addEventListener('click', (e) => {
   const alvo = e.target.closest('[data-pin]');
@@ -1496,7 +1540,22 @@ function renderLock(lock) {
   if (document.activeElement !== $('lockAutoMin')) $('lockAutoMin').value = String(lock.autoLockMinutes || 5);
   if (document.activeElement !== $('lockUnmountOn')) $('lockUnmountOn').checked = !!lock.unmountWhenLocked;
   if (document.activeElement !== $('lockUnmount')) $('lockUnmount').checked = !!lock.unmountWhenLocked;
+  if (document.activeElement !== $('lockHelloOn')) $('lockHelloOn').checked = !!lock.hello;
+  $('lockHelloEstado').textContent = !lock.helloDisponivel
+    ? (lock.helloMotivo || 'Checking Windows Hello on this PC…')
+    : (lock.hello ? 'Windows Hello is on: the lock screen offers fingerprint, face or Windows PIN. Your Tele2Drive PIN keeps working as the fallback.' : 'Windows Hello is available on this PC. Turn it on to unlock the window with fingerprint, face or Windows PIN.');
 }
+$('btLockHelloSalvar').onclick = async () => {
+  const ativo = $('lockHelloOn').checked;
+  const pin = $('lockHelloPin').value.trim();
+  if (ativo && !pin) return toast('Enter your PIN to turn on Windows Hello unlock.', true);
+  const r = await chamar($('btLockHelloSalvar'), 'helloAtivar', pin, ativo);
+  if (!r) return;
+  $('lockHelloPin').value = '';
+  toast(ativo ? 'Windows Hello unlock is on.' : 'Windows Hello unlock is off.');
+  const s = await chamar(null, 'estado');
+  if (s) render(s);
+};
 const opcoesLock = () => ({ autoLockMinutes: Number($('lockLigado').classList.contains('oculto') ? $('lockAutoMin').value : $('lockAutoMinOn').value), unmountWhenLocked: $('lockLigado').classList.contains('oculto') ? $('lockUnmount').checked : $('lockUnmountOn').checked });
 $('btLockLigar').onclick = async () => {
   const pin = $('lockPin1').value.trim();

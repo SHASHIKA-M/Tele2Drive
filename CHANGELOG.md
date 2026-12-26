@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.0 beta
+
+- **Windows Hello unlock.** With the app lock on, Options › App lock can turn on fingerprint, face or Windows PIN unlock; the lock screen then offers **Unlock with Windows Hello** next to the Tele2Drive PIN. Hello is an extra way in, never the only one: the PIN record stays, is still verified in constant time, and still works when Hello is missing, not set up, disabled by policy, busy or out of retries. Turning Hello on requires the current PIN, and the window never learns anything about the biometric data — only the OS verdict ("Verified", "Canceled", …).
+- **How it is called.** Electron has no WinRT binding, so `src/hello.js` asks `Windows.Security.Credentials.UI.UserConsentVerifier` through Windows PowerShell with `-NoProfile -NonInteractive -EncodedCommand` (base64 UTF-16LE), `windowsHide`, a 15 s probe timeout and a 90 s prompt timeout. The prompt text is escaped (single quotes doubled, control characters removed) and never assembled from file names at call time, so no input can become script code. Availability is cached for a minute and concurrent probes share one process.
+- **Failure modes are explicit.** A helper that hangs or throws, an empty answer, an unknown enum value, a cancelled prompt or exhausted retries all leave the window locked with the reason shown; the PIN throttle is untouched, and the PIN entry stays enabled throughout.
+- New IPC channels `lockUnlockHello`, `helloInfo` and `helloAtivar` (all three allowed while locked, because the lock screen is the only caller), new `test/test-hello.js` (12 checks) and two wiring checks.
+
 ## 0.18.0 beta
 
 - **Preview pane.** A file in the new Files list opens in a preview dialog that reads only what it needs from Telegram through the existing range reader: images, video (seekable) and audio play in place, PDFs render in the embedded viewer, and Markdown, plain text, CSV/logs and source code appear as text. Nothing is uploaded, converted or sent to a third-party service. Office documents, archives and executables keep the honest fallback — metadata plus "Open in the default app".

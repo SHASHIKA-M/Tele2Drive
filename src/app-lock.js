@@ -116,13 +116,14 @@ function readLock(config) {
     enabled: raw.enabled === true && typeof raw.salt === 'string' && typeof raw.hash === 'string',
     autoLockMinutes: autoLockMinutes(raw.autoLockMinutes, DEFAULT_AUTO_LOCK),
     unmountWhenLocked: raw.unmountWhenLocked !== false,
+    hello: raw.hello === true,
     record: raw.enabled === true && raw.salt && raw.hash ? { salt: raw.salt, hash: raw.hash, length: Number(raw.length) || PIN_MIN } : null,
   };
 }
 
 function publicLock(config) {
   const l = readLock(config);
-  return { enabled: l.enabled, autoLockMinutes: l.autoLockMinutes, unmountWhenLocked: l.unmountWhenLocked };
+  return { enabled: l.enabled, autoLockMinutes: l.autoLockMinutes, unmountWhenLocked: l.unmountWhenLocked, hello: l.hello };
 }
 
 /** Turns the lock on (or replaces the PIN) and keeps the other options. */
@@ -143,12 +144,25 @@ function writeLock(config, { pin, autoLockMinutes: minutes, unmountWhenLocked } 
 }
 
 /** Updates the options without touching the stored PIN. */
-function updateLockOptions(config, { autoLockMinutes: minutes, unmountWhenLocked } = {}) {
+function updateLockOptions(config, { autoLockMinutes: minutes, unmountWhenLocked, hello } = {}) {
   const cfg = config || {};
   const l = readLock(cfg);
   if (!l.enabled) throw new Error('App lock is off.');
+  if (hello !== undefined) cfg.lock.hello = hello === true;
   cfg.lock.autoLockMinutes = minutes === undefined ? l.autoLockMinutes : autoLockMinutes(minutes);
   if (unmountWhenLocked !== undefined) cfg.lock.unmountWhenLocked = unmountWhenLocked !== false;
+  return publicLock(cfg);
+}
+
+/**
+ * Turns the Windows Hello unlock path on or off. It is an extra way in, never the only one, so the
+ * PIN record must already exist; turning Hello off never removes the PIN.
+ */
+function setHello(config, ativo) {
+  const cfg = config || {};
+  const l = readLock(cfg);
+  if (!l.enabled) throw new Error('Turn on the app lock before using Windows Hello.');
+  cfg.lock.hello = ativo === true;
   return publicLock(cfg);
 }
 
@@ -161,5 +175,5 @@ function clearLock(config) {
 module.exports = {
   PIN_MIN, PIN_MAX, AUTO_LOCK_CHOICES, DEFAULT_AUTO_LOCK, MAX_ATTEMPTS,
   validatePin, createPinRecord, verifyPin, AttemptLimiter,
-  autoLockMinutes, shouldAutoLock, readLock, publicLock, writeLock, updateLockOptions, clearLock,
+  autoLockMinutes, shouldAutoLock, readLock, publicLock, writeLock, updateLockOptions, setHello, clearLock,
 };
