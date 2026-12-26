@@ -11,6 +11,7 @@ const { computeCheck } = require('telegram/Password');
 const { Previas } = require('./previas');
 const { aplicarCTR, novoCifrador } = require('./cifra');
 const { UploadRateLimiter } = require('./upload-rate-limit');
+const proxyModule = require('./proxy');
 const crypto = require('crypto');
 
 const CHANNEL_TITLE = 'Tele2Drive';
@@ -67,16 +68,22 @@ function regiaoIconesPE(buf) {
 }
 
 class TelegramStorage {
-  constructor({ apiId, apiHash, session, log, cacheDir, uploadLimitKBps = 0, cacheMaxAgeDays = 0 }) {
+  constructor({ apiId, apiHash, session, log, cacheDir, uploadLimitKBps = 0, cacheMaxAgeDays = 0, proxy = null }) {
     this.apiId = Number(apiId);
     this.apiHash = String(apiHash);
     this.log = log || (() => {});
+    // Connection route: undefined = direct TCP to Telegram, otherwise an MTProto/SOCKS5 proxy.
+    // GramJS carries the proxy on the client itself, so a route change needs a new client.
+    const gramProxy = proxy ? proxyModule.toGramJs(proxy) : undefined;
+    this.proxyLabel = proxyModule.describe(proxy || proxyModule.settingsVazias('direct'));
+    if (gramProxy) this.log(`Connecting through ${this.proxyLabel}`);
     this.client = new TelegramClient(new StringSession(session || ''), this.apiId, this.apiHash, {
       connectionRetries: 10,
       autoReconnect: true,
       deviceModel: 'Tele2Drive',
-      appVersion: '0.13.5',
+      appVersion: '0.17.0',
       systemVersion: 'Windows',
+      ...(gramProxy ? { proxy: gramProxy } : {}),
     });
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
@@ -297,14 +304,20 @@ class TelegramStorage {
    * em pedaços de 512 KB. 'tamanho' (se conhecido) evita guardar nada; sem ele, guarda até 10 MB na memória.
    * Retorna {escrever(buf), concluir(caption) -> {msgId, size, cx?}, cancelar()}.
    */
-  novoEnvio({ nome, tamanho, ref, cifrar, onProgress }) {
+  novoEnvio({ nome, tamanho, ref, cifrar, onProgress, retomar, aoParte }) {
     const tg = this;
-    const fileId = bigInt.randBetween(bigInt(1), bigInt('9223372036854775807'));
+    // retomar = { fileId, inicio }: continue an interrupted upload, reusing the file id and skipping the
+    // parts Telegram already accepted. The skipped bytes are still encrypted and hashed, so the file MAC
+    // and the size check cover the whole file, not only the part that is being re-sent.
+    const fileId = retomar && retomar.fileId ? bigInt(String(retomar.fileId)) : bigInt.randBetween(bigInt(1), bigInt('9223372036854775807'));
     const cif = cifrar ? novoCifrador(cifrar) : null;
     const conhecido = Number.isFinite(tamanho) && tamanho >= 0;
+    const info = () => ({ fileId: fileId.toString(), partes: Math.max(idx, 0) });
     let grande = conhecido ? tamanho > UP_GRANDE : null; // null = ainda não sabe
     const totalConhecido = conhecido ? Math.max(1, Math.ceil(tamanho / UP_PARTE)) : -1;
-    let pend = [], pendTam = 0, idx = 0, recebido = 0, enviado = 0, erro = null, cancelado = false;
+    const inicioParte = retomar ? Math.max(0, Math.floor(Number(retomar.inicio) || 0)) : 0;
+    const pularBytes = inicioParte * UP_PARTE;
+    let pend = [], pendTam = 0, idx = inicioParte, recebido = 0, enviado = pularBytes, erro = null, cancelado = false, saltados = 0;
     const voando = new Set();
     const mandar = (i, bytes, total) => {
       const p = (async () => {
@@ -319,6 +332,7 @@ class TelegramStorage {
               : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));
             enviado += bytes.length;
             if (onProgress) onProgress(enviado);
+            if (aoParte) { try { aoParte(i + 1); } catch {} }
             return;
           } catch (e) {
             if (e.seconds) { await new Promise((r) => setTimeout(r, Math.min(e.seconds, 60) * 1000)); continue; }
@@ -361,8 +375,16 @@ class TelegramStorage {
         if (erro) throw erro;
         if (!buf.length) return;
         if (cif) buf = cif.cifrar(buf);
-        pend.push(Buffer.from(buf)); pendTam += buf.length; recebido += buf.length;
+        recebido += buf.length;
         if (grande === null && recebido > UP_GRANDE) grande = true;
+        // Resuming: drop the bytes that belong to the parts Telegram already has.
+        if (pularBytes && saltados < pularBytes) {
+          const take = Math.min(buf.length, pularBytes - saltados);
+          saltados += take;
+          buf = buf.subarray(take);
+          if (!buf.length) return;
+        }
+        pend.push(Buffer.from(buf)); pendTam += buf.length;
         await despejar(false);
       },
       async concluir(caption) {
@@ -386,10 +408,13 @@ class TelegramStorage {
           attributes: [new Api.DocumentAttributeFilename({ fileName: nome })],
         });
         tg._cacheMessage((ref2 ? `${ref2.type}${ref2.id || ''}` : 'tdc') + ':' + msg.id, msg);
-        return cif ? { msgId: msg.id, size: recebido, cx: cif.iv } : { msgId: msg.id, size: recebido };
+        const extra = retomar ? { fileId: fileId.toString(), partes: Math.max(idx, 1) } : null;
+        const base = cif ? { msgId: msg.id, size: recebido, cx: cif.iv, mac: cif.tag() } : { msgId: msg.id, size: recebido };
+        return extra ? { ...base, ...extra } : base;
       },
       cancelar() { cancelado = true; },
       get recebido() { return recebido; },
+      get checkpoint() { return info(); },
     };
   }
 
@@ -862,7 +887,7 @@ class TelegramStorage {
   }
 
   /** Lê bytes [start, end] (inclusivo). A signal cancela retries e leituras pendentes quando o cliente fecha. */
-  async *readRange(part, start, end, { signal, onRemoteChunk, onCacheEvent, onServedChunk, priority = 'foreground' } = {}) {
+  async *readRange(part, start, end, { signal, onRemoteChunk, onCacheEvent, onServedChunk, onRawChunk, priority = 'foreground' } = {}) {
     if (end < start) return;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -898,6 +923,9 @@ class TelegramStorage {
         const chunkFromCache = state.cacheSources?.get(o) === 'cache';
         state.cacheSources?.delete(o);
         checkAbort(controller.signal);
+        // onRawChunk recebe o texto cifrado antes de decifrar: é assim que a verificação de integridade
+        // confere o MAC do arquivo sem baixar os bytes duas vezes.
+        if (onRawChunk) { try { onRawChunk(raw); } catch {} }
         const buf = this._abrir(part, o, raw);
         lidos++;
         if (lidos >= 2) paralelo = Math.min(PARALLEL, Math.max(1, requestedChunks - lidos));
@@ -1038,14 +1066,17 @@ function infoMidia(msg, { incluirCurtos = false } = {}) {
  * Checks an app key against Telegram before it gets saved: connects with an empty session and asks
  * for the server config. A bad api_id/api_hash is refused on that first call, so a typo is caught
  * right there instead of leaving the user in front of a QR code that never loads.
+ * A connection route can be passed in to prove that a proxy actually reaches Telegram.
  */
-async function validarChave(apiId, apiHash) {
+async function validarChave(apiId, apiHash, proxy = null) {
   const id = Number(String(apiId || '').trim());
   const hash = String(apiHash || '').trim().toLowerCase();
   if (!Number.isInteger(id) || id <= 0) throw new Error('api_id must be a number.');
   if (!/^[0-9a-f]{32}$/.test(hash)) throw new Error('api_hash must be 32 hexadecimal characters (0-9, a-f).');
+  const gramProxy = proxy ? proxyModule.toGramJs(proxy) : undefined;
   const c = new TelegramClient(new StringSession(''), id, hash, {
-    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.13.5', systemVersion: 'Windows',
+    connectionRetries: 1, autoReconnect: false, deviceModel: 'Tele2Drive', appVersion: '0.17.0', systemVersion: 'Windows',
+    ...(gramProxy ? { proxy: gramProxy } : {}),
   });
   c.setLogLevel('error');
   try {
@@ -1059,7 +1090,7 @@ async function validarChave(apiId, apiHash) {
     const m = String((e && (e.errorMessage || e.message)) || e);
     if (/API_ID/i.test(m)) throw new Error('Telegram refused this app key (API_ID_INVALID). Check api_id and api_hash at my.telegram.org.');
     if (/FLOOD/i.test(m)) throw new Error('Telegram asked to wait a bit. Try again in a few minutes.');
-    throw new Error('Could not reach Telegram to check the key: ' + m);
+    throw new Error(`Could not reach Telegram${gramProxy ? ' through this connection route' : ''} to check the key: ${m}`);
   } finally {
     try { await c.disconnect(); } catch (e) { /* nothing to do */ }
   }

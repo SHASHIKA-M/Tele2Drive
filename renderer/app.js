@@ -4,6 +4,12 @@ const api = window.api;
 let estado = null;
 const translatedOriginals = new WeakMap();
 const siText = {
+  'Duplicates and file versions': 'අනුපිටපත් සහ ගොනු අනුවාද',
+  'Skip storing identical content twice': 'සමාන අන්තර්ගතය දෙවරක් ගබඩා නොකරන්න',
+  'Keep previous versions of an overwritten file': 'ප්‍රතිස්ථාපනය වූ ගොනුවක පෙර අනුවාද තබා ගන්න',
+  'History': 'ඉතිහාසය', 'File versions': 'ගොනු අනුවාද', 'Save': 'සුරකින්න',
+  'Current content': 'වර්තමාන අන්තර්ගතය', 'Restore': 'ප්‍රතිස්ථාපනය', 'Delete': 'මකන්න',
+  'Connection route': 'සම්බන්ධතා මාර්ගය', 'App lock': 'යෙදුම් අගුළුව',
   'Drive': 'ඩ්‍රයිව්', 'Sync': 'සමමුහුර්තකරණය', 'Options': 'සැකසුම්', 'Log': 'ලොග්', '+ Account': '+ ගිණුම',
   'Search & favorites': 'සෙවීම සහ ප්‍රියතම', 'Search files...': 'ගොනු සොයන්න...',
   'Favorites only': 'ප්‍රියතම පමණක්', 'Transfers': 'මාරු කිරීම්',
@@ -31,12 +37,37 @@ const siText = {
   'Start with Windows (minimized to the tray)': 'Windows සමඟ ආරම්භ කරන්න (tray වෙත කුඩා කර)',
   'Mount the drive automatically on startup': 'ආරම්භයේදී ඩ්‍රයිව් ස්වයංක්‍රීයව සම්බන්ධ කරන්න',
   'Save': 'සුරකින්න', 'Save filters': 'පෙරහන් සුරකින්න', 'Save selection': 'තේරීම සුරකින්න',
+  'Connection route (proxy)': 'සම්බන්ධතා මාර්ගය (proxy)', 'Route': 'මාර්ගය', 'Save route': 'මාර්ගය සුරකින්න',
+  'Test route': 'මාර්ගය පරීක්ෂා කරන්න', 'Close': 'වසන්න', 'PIN (4 to 6 digits)': 'PIN (අංක 4ත් 6ත් අතර)',
+  'Repeat the PIN': 'PIN එක නැවත ලියන්න', 'Lock automatically after': 'ස්වයංක්‍රීයව අගුලු දමන්න',
+  'Unmount the drive while the window is locked': 'යෙදුම අගුලු දමා ඇති විට ඩ්‍රයිව් විසන්ධි කරන්න',
+  'Turn on app lock': 'යෙදුම් අගුල සක්‍රීය කරන්න', 'Turn off app lock': 'යෙදුම් අගුල අක්‍රීය කරන්න',
+  'Change PIN': 'PIN වෙනස් කරන්න', 'Save lock options': 'අගුල් සැකසුම් සුරකින්න',
+  'Show': 'පෙන්වන්න', 'Size': 'ප්‍රමාණය', 'Changed': 'වෙනස් වූයේ',
+  'Files and folders': 'ගොනු සහ ෆෝල්ඩර', 'Files only': 'ගොනු පමණක්', 'Folders only': 'ෆෝල්ඩර පමණක්',
+  'Any size': 'ඕනෑම ප්‍රමාණයක්', 'Any time': 'ඕනෑම වේලාවක',
+  'Connection route': 'සම්බන්ධතා මාර්ගය', 'App lock': 'යෙදුම් අගුල', 'Lock now': 'දැන් අගුලු දමන්න',
+  'Unlock': 'අගුල හරින්න', 'Tele2Drive is locked': 'Tele2Drive අගුලු දමා ඇත', 'Change connection route...': 'සම්බන්ධතා මාර්ගය වෙනස් කරන්න...',
   'Sync now': 'දැන් සමමුහුර්ත කරන්න', 'Schedule': 'කාලසටහන', 'Chats to sync': 'සමමුහුර්ත කළ යුතු සංවාද',
   'Other computers': 'වෙනත් පරිගණක', 'How it looks in the drive': 'ඩ්‍රයිව් එකේ පෙනෙන ආකාරය',
   'When': 'කවදාද', 'Interval': 'කාල පරතරය', 'Every day at a time': 'සෑම දිනකම නියමිත වේලාවක',
   'At an interval': 'කාල පරතරයකින්', 'Skip files larger than': 'මෙයට වඩා විශාල ගොනු මඟහරින්න',
   'No size limit': 'ප්‍රමාණ සීමාවක් නැත', 'Notify when uploads finish or fail': 'උඩුගත කිරීම අවසන් වූ විට හෝ අසාර්ථක වූ විට දැනුම් දෙන්න',
   'No files yet.': 'තවම ගොනු නැත.', 'Uploading': 'උඩුගත වෙමින්', 'Downloading': 'බාගත වෙමින්', 'Queued': 'පෝලිමේ', 'Paused': 'විරාම කර ඇත',
+  'Unlock with Windows Hello': 'Windows Hello සමඟ අගුල හරින්න', 'Windows Hello': 'Windows Hello',
+  'Save Windows Hello': 'Windows Hello සුරකින්න',
+  'Unlock with Windows Hello (fingerprint, face or Windows PIN)': 'Windows Hello සමඟ අගුල හරින්න (ඇඟිලි සලකුණ, මුහුණ හෝ Windows PIN)',
+  'Files': 'ගොනු', 'Preview': 'පෙරදසුන', 'Open in the default app': 'පෙරනිමි යෙදුමෙන් විවෘත කරන්න',
+  'This folder is empty.': 'මෙම ෆෝල්ඩරය හිස්ය.', 'Nothing selected.': 'කිසිවක් තෝරා නැත.',
+  'No inline preview for this file': 'මෙම ගොනුව සඳහා යෙදුම තුළ පෙරදසුනක් නැත',
+  'Open it with the app that owns this format. Nothing is uploaded or converted to make a preview.': 'මෙම ආකෘතියට අයත් යෙදුමෙන් එය විවෘත කරන්න. පෙරදසුනක් සඳහා කිසිවක් උඩුගත හෝ පරිවර්තනය නොවේ.',
+  'The text could not be read.': 'පෙළ කියවිය නොහැකි විය.', 'Loading text…': 'පෙළ පූරණය වෙමින්…',
+  'This file looks binary, so it is not shown as text.': 'මෙම ගොනුව binary ලෙස පෙනේ, එබැවින් පෙළ ලෙස නොපෙන්වයි.',
+  'Folders are opened in the Files list, not previewed.': 'ෆෝල්ඩර පෙරදසුන් නොවේ; ඒවා ගොනු ලැයිස්තුවේ විවෘත වේ.',
+  'The archive contents could not be listed.': 'සම්පීඩිත ගොනුවේ අන්තර්ගතය ලැයිස්තුගත කළ නොහැකි විය.',
+  'Browse': 'බලන්න', 'Member': 'අංගය', 'Packed': 'සම්පීඩිත',
+  'The image could not be decoded here. The signed link may have expired — reopen the file.': 'රූපය මෙහි විවෘත කළ නොහැකි විය. අත්සන් කළ සබැඳිය කල් ඉකුත් වන්නට ඇත — නැවත විවෘත කරන්න.',
+  'This format is not decodable by the built-in player. Open it with the default app instead.': 'මෙම ආකෘතිය යෙදුමේ වාදකයට විවෘත කළ නොහැක. පෙරනිමි යෙදුමෙන් විවෘත කරන්න.',
   'Disconnected': 'විසන්ධි වී ඇත', 'Ready to mount': 'සම්බන්ධ කිරීමට සූදානම්', 'Open in Explorer': 'Explorer හි විවෘත කරන්න',
   'Mount drive': 'ඩ්‍රයිව් සම්බන්ධ කරන්න', 'Unmount': 'විසන්ධි කරන්න', 'Letter': 'අකුර', 'Drive letter': 'ඩ්‍රයිව් අකුර', 'The default drive letter is T:. Change it here. If the drive is already mounted, saving will briefly remount it using the new letter.': 'පෙරනිමි ඩ්‍රයිව් අකුර T: යි. එය මෙහි වෙනස් කරන්න. ඩ්‍රයිව් එක දැනට සම්බන්ධ කර ඇත්නම්, සුරැකීමේදී නව අකුරෙන් නැවත සම්බන්ධ වේ.', 'Open': 'විවෘත කරන්න'
 
@@ -144,6 +175,13 @@ function renderPerformanceAnalytics(s) {
   $('performanceActivitySummary').textContent = `Telegram data measured: ${fmt(t.remoteBytes || 0)} fetched (all account readers, including prefetch) / ${fmt(request.write?.totalBytes || 0)} uploaded · observed requests: ${request.read?.active || 0} active WebDAV reads / ${t.active || 0} Telegram chunk reads (${t.queued || 0} queued) · ${request.write?.active || 0} active PUTs (${w.queuedUploads || 0} queued) · HTTP read latency ${request.read?.averageLatencyMs == null ? 'n/a' : `${Math.round(request.read.averageLatencyMs)} ms avg`} / write ${request.write?.averageLatencyMs == null ? 'n/a' : `${Math.round(request.write.averageLatencyMs)} ms avg`} · Telegram chunk latency ${t.remoteReadLatencyMs == null ? 'n/a' : `${Math.round(t.remoteReadLatencyMs)} ms avg (${t.remoteReadLatencySamples} samples)`} · read size ${fmt(request.read?.averageBytes || 0)} avg · access pattern ${request.read?.sequential || 0} sequential / ${request.read?.random || 0} random · RAM cache ${fmt(t.bytes || 0)} (evicted ${fmt(t.ramEvictedBytes || 0)}) · preview-cache evictions ${rc?.evictions || 0} (${fmt(rc?.evictedBytes || 0)}) · prefetch ${t.prefetch?.active || 0} active / ${t.prefetch?.queued || 0} queued · ${t.prefetch?.completed || 0} done / ${t.prefetch?.failed || 0} failed / ${t.prefetch?.cancelled || 0} cancelled; efficiency ${((t.prefetchEfficiency || 0) * 100).toFixed(1)}% · archive jobs ${account.at(-1)?.archiveJobs || 0} · sync ${account.at(-1)?.syncActive ? 'active' : 'idle'} · resource policy ${policy.profile || 'balanced'} / ${policy.pressure || 'normal'} · OS file handles not exposed by this WebDAV API.`;
 }
 
+async function resolverConflito(copy, escolha) {
+  const rotulo = escolha === 'usar-copia' ? 'Use the copy' : escolha === 'manter-original' ? 'Keep the original' : 'Keep both';
+  if (!confirm(`${rotulo} for ${copy}?`)) return;
+  const r = await chamar(null, 'resolveConflict', copy, escolha);
+  if (r) { toast('Conflict settled.'); searchLibrary(); }
+}
+
 function renderRecovery(s) {
   renderPerformanceAnalytics(s);
   const d = s.diagnostics || {};
@@ -193,8 +231,17 @@ function renderRecovery(s) {
   list.replaceChildren();
   if (!conflicts.length) list.innerHTML = '<p class="vazio">No conflicting edits found.</p>';
   else for (const c of conflicts) {
-    const row = document.createElement('div'); row.className = 'overview-row';
-    row.textContent = `${c.original} → preserved copy: ${c.copy}`;
+    const row = document.createElement('div'); row.className = 'file-result';
+    const nome = document.createElement('span'); nome.className = 'file-path';
+    nome.textContent = `${c.original} → ${c.copy}`;
+    const usar = document.createElement('button'); usar.className = 'sec'; usar.textContent = 'Use the copy';
+    usar.title = 'Replace the original with the other version (the replaced content stays in History)';
+    usar.onclick = () => resolverConflito(c.copy, 'usar-copia');
+    const manter = document.createElement('button'); manter.className = 'sec'; manter.textContent = 'Keep original';
+    manter.onclick = () => resolverConflito(c.copy, 'manter-original');
+    const ambos = document.createElement('button'); ambos.className = 'sec'; ambos.textContent = 'Keep both';
+    ambos.onclick = () => resolverConflito(c.copy, 'manter-ambos');
+    row.append(nome, usar, manter, ambos);
     list.appendChild(row);
   }
 }
@@ -206,21 +253,35 @@ async function searchLibrary() {
   const el = $('driveResults');
   el.setAttribute('aria-busy', 'true');
   el.innerHTML = '<p class="vazio">Searching your drive…</p>';
-  const r = await chamar(null, 'searchFiles', { query: $('driveSearch').value, favoritesOnly: $('favoritesOnly').checked });
+  const r = await chamar(null, 'searchFiles', {
+    query: $('driveSearch').value,
+    favoritesOnly: $('favoritesOnly').checked,
+    kind: $('searchKind') ? $('searchKind').value : 'all',
+    sizeRange: $('searchSize') ? $('searchSize').value : 'all',
+    dateRange: $('searchDate') ? $('searchDate').value : 'all',
+  });
   if (requestId !== librarySearchId) return;
   el.setAttribute('aria-busy', 'false');
   if (!r) { el.innerHTML = '<p class="vazio">Search failed. Check the connection and try again.</p>'; return; }
   el.innerHTML = '';
   if (!r.length) { el.innerHTML = '<p class="vazio">No files found.</p>'; return; }
+  const total = r[0] && Number.isFinite(r[0].total) ? r[0].total : r.length;
+  const resumo = document.createElement('p'); resumo.className = 'dica';
+  resumo.textContent = total > r.length ? `Showing ${r.length} of ${total} match(es), best match first.` : `${total} match(es), best match first.`;
+  el.appendChild(resumo);
   for (const f of r) {
     const row = document.createElement('div'); row.className = 'file-result';
     const name = document.createElement('span'); name.className = 'file-path'; name.textContent = f.path;
-    const size = document.createElement('small'); size.textContent = fmt(f.size);
+    const size = document.createElement('small'); size.textContent = f.type === 'dir' ? 'folder' : fmt(f.size);
     const fav = document.createElement('button'); fav.className = 'sec'; fav.textContent = f.favorite ? '★' : '☆'; fav.title = f.favorite ? 'Remove favorite' : 'Add favorite';
     fav.onclick = async () => { if (await chamar(fav, 'setFavorite', f.path, !f.favorite)) searchLibrary(); };
     const open = document.createElement('button'); open.className = 'sec'; open.textContent = 'Open';
     open.onclick = async () => { const x = await chamar(open, 'openDriveFile', f.path); if (x && typeof x === 'string') toast(x, true); };
-    row.append(name, size, fav, open); el.appendChild(row);
+    if (f.type === 'dir') { row.append(name, size, fav, open); el.appendChild(row); continue; }
+    const hist = document.createElement('button'); hist.className = 'sec'; hist.textContent = 'History';
+    hist.title = 'See and restore earlier versions of this file';
+    hist.onclick = () => abrirVersoes(f.path);
+    row.append(name, size, fav, hist, open); el.appendChild(row);
   }
 }
 let archiveExtractor = null;
@@ -272,7 +333,11 @@ function renderArchives(s) {
       const job = await chamar(extract, 'extractArchive', archive.entryPath);
       if (job) toast(`Extraction started: ${archive.name}`);
     };
-    actions.append(test, open, extract); row.append(info, actions); list.appendChild(row);
+    const browse = document.createElement('button'); browse.className = 'sec'; browse.textContent = 'Browse';
+    browse.disabled = !archiveExtractor || !s.mounted;
+    browse.title = !s.mounted ? 'Mount the drive first' : (!archiveExtractor ? 'Install 7-Zip or WinRAR' : 'List the archive members without extracting anything');
+    browse.onclick = () => abrirMembros(archive);
+    actions.append(browse, test, open, extract); row.append(info, actions); list.appendChild(row);
   }
   const more = $('archiveMore');
   more.classList.toggle('oculto', archives.length <= 4);
@@ -347,6 +412,267 @@ $('archiveSearch').addEventListener('input', () => {
   if (estado) renderArchives(estado);
 });
 
+// ---------- files browser and previews (phase 5) ----------
+let pastaAtual = null;       // path shown in the Files card
+let pastaCarregando = false;
+let pastaTentada = false;   // a listing was attempted; render() must not retry on every log tick
+let previaCaminho = null;    // file open in the preview dialog
+let previaCarregando = false;
+let previaFoco = null;       // element that opened the dialog, to give focus back on close
+const MAX_LISTA_ARQUIVOS = 300;   // rows rendered per folder
+const MAX_MEMBROS_ARQUIVO = 500;  // rows rendered per archive listing
+const rotuloPrevia = {
+  imagem: 'Image', video: 'Video', audio: 'Audio', pdf: 'PDF', texto: 'Text',
+  codigo: 'Source code', markdown: 'Markdown', arquivo: 'File', pasta: 'Folder',
+};
+
+function linhaArquivo(entrada) {
+  const row = document.createElement('div');
+  row.className = 'file-result';
+  const nome = document.createElement('span');
+  nome.className = 'file-path';
+  nome.textContent = (entrada.type === 'dir' ? '📁 ' : '') + entrada.name;
+  const detalhe = document.createElement('small');
+  detalhe.textContent = entrada.type === 'dir' ? 'folder' : `${fmt(entrada.size)} · ${rotuloPrevia[entrada.previa] || 'File'}`;
+  const botao = document.createElement('button');
+  botao.className = entrada.type === 'dir' ? 'sec' : 'prim';
+  botao.textContent = entrada.type === 'dir' ? 'Open' : 'Preview';
+  botao.onclick = () => (entrada.type === 'dir' ? abrirPasta(entrada.path) : abrirPrevia(entrada.path));
+  nome.style.cursor = 'pointer';
+  nome.onclick = botao.onclick;
+  row.append(nome, detalhe, botao);
+  if (entrada.type === 'file') {
+    const abrir = document.createElement('button');
+    abrir.className = 'sec'; abrir.textContent = 'Open';
+    abrir.title = 'Open with the Windows app that owns this file type (needs the drive mounted)';
+    abrir.onclick = async () => { const x = await chamar(abrir, 'openDriveFile', entrada.path); if (typeof x === 'string' && x) toast(x, true); };
+    const hist = document.createElement('button');
+    hist.className = 'sec'; hist.textContent = 'History';
+    hist.onclick = () => abrirVersoes(entrada.path);
+    row.append(abrir, hist);
+  }
+  return row;
+}
+
+async function abrirPasta(caminho = '/') {
+  const lista = $('filesLista');
+  if (!lista || pastaCarregando) return;
+  pastaCarregando = true;
+  pastaTentada = true;
+  lista.setAttribute('aria-busy', 'true');
+  const r = await chamar(null, 'listFolder', caminho);
+  pastaCarregando = false;
+  lista.setAttribute('aria-busy', 'false');
+  if (!r) { lista.innerHTML = '<p class="vazio">Could not read that folder. Mount the drive or refresh.</p>'; return; }
+  pastaAtual = r.path || caminho;
+  const trilhaDados = Array.isArray(r.breadcrumb) && r.breadcrumb.length ? r.breadcrumb : [{ name: 'Drive', path: '/' }];
+  const trilha = $('filesBreadcrumb');
+  trilha.replaceChildren();
+  trilhaDados.forEach((parte, i) => {
+    if (i) { const sep = document.createElement('span'); sep.textContent = ' / '; sep.className = 'dica'; trilha.appendChild(sep); }
+    const b = document.createElement('button');
+    b.className = 'link'; b.textContent = parte.name;
+    b.onclick = () => abrirPasta(parte.path);
+    trilha.appendChild(b);
+  });
+  lista.replaceChildren();
+  const entradas = Array.isArray(r.entries) ? r.entries : [];
+  if (!entradas.length) { lista.innerHTML = '<p class="vazio">This folder is empty.</p>'; return; }
+  const resumo = document.createElement('p');
+  resumo.className = 'dica';
+  const total = Number.isFinite(r.total) ? r.total : entradas.length;
+  resumo.textContent = `${total} item(s) · ${entradas.filter((x) => x.type === 'dir').length} folder(s)`;
+  lista.appendChild(resumo);
+  // A folder with thousands of entries must not freeze the window: the list is capped and says so.
+  const limite = Math.min(entradas.length, MAX_LISTA_ARQUIVOS);
+  for (const entrada of entradas.slice(0, limite)) lista.appendChild(linhaArquivo(entrada));
+  if (entradas.length > limite) {
+    const aviso = document.createElement('p');
+    aviso.className = 'dica';
+    aviso.textContent = `Showing the first ${limite} of ${entradas.length}. Use search to narrow it down, or open the folder in Explorer.`;
+    lista.appendChild(aviso);
+  }
+}
+
+function metaPrevia(info) {
+  return [rotuloPrevia[info.previa] || 'File', info.mime, info.size ? fmt(info.size) : '',
+    info.mtime ? new Date(info.mtime).toLocaleString() : ''].filter(Boolean).join(' · ');
+}
+
+function cartaoSemPrevia(info, motivo) {
+  const caixa = document.createElement('div');
+  caixa.className = 'previa-fallback';
+  const titulo = document.createElement('b');
+  titulo.textContent = 'No inline preview for this file';
+  const texto = document.createElement('p');
+  texto.textContent = motivo || 'Open it with the app that owns this format. Nothing is uploaded or converted to make a preview.';
+  const meta = document.createElement('p');
+  meta.className = 'dica';
+  meta.textContent = metaPrevia(info);
+  caixa.append(titulo, texto, meta);
+  return caixa;
+}
+
+async function abrirPrevia(caminho) {
+  if (previaCarregando) return;
+  previaCarregando = true;
+  previaCaminho = caminho;
+  previaFoco = document.activeElement;
+  const dlg = $('dlgPreview');
+  const corpo = $('previewCorpo');
+  corpo.setAttribute('aria-busy', 'true');
+  $('dlgPreviewTitulo').textContent = caminho.slice(caminho.lastIndexOf('/') + 1);
+  $('previewMeta').textContent = 'Reading the preview…';
+  corpo.replaceChildren();
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  try {
+  const info = await chamar(null, 'previewInfo', caminho);
+  if (!info) { corpo.appendChild(cartaoSemPrevia({ previa: 'arquivo', size: 0 }, 'The file could not be read from the index.')); return; }
+  $('previewMeta').textContent = metaPrevia(info);
+  const tipo = info.previa;
+  if (tipo === 'imagem') {
+    const img = document.createElement('img');
+    img.className = 'previa-imagem'; img.alt = caminho; img.src = info.url;
+    img.onerror = () => corpo.replaceChildren(cartaoSemPrevia(info, 'The image could not be decoded here. The signed link may have expired — reopen the file.'));
+    corpo.appendChild(img);
+    return;
+  }
+  if (tipo === 'video' || tipo === 'audio') {
+    const media = document.createElement(tipo === 'video' ? 'video' : 'audio');
+    media.controls = true; media.src = info.url; media.preload = 'metadata';
+    if (tipo === 'video') media.className = 'previa-video';
+    media.onerror = () => corpo.replaceChildren(cartaoSemPrevia(info, 'This format is not decodable by the built-in player. Open it with the default app instead.'));
+    corpo.appendChild(media);
+    return;
+  }
+  if (tipo === 'pdf') {
+    const frame = document.createElement('iframe');
+    frame.className = 'previa-pdf'; frame.title = caminho; frame.src = info.url;
+    corpo.appendChild(frame);
+    return;
+  }
+  if (tipo === 'texto' || tipo === 'codigo' || tipo === 'markdown') {
+    corpo.innerHTML = '<p class="vazio">Loading text…</p>';
+    const r = await chamar(null, 'previewText', caminho);
+    if (!r) { corpo.replaceChildren(cartaoSemPrevia(info, 'The text could not be read.')); return; }
+    if (r.binario) { corpo.replaceChildren(cartaoSemPrevia(info, 'This file looks binary, so it is not shown as text.')); return; }
+    corpo.replaceChildren();
+    const alvo = document.createElement(tipo === 'markdown' ? 'article' : 'pre');
+    alvo.className = tipo === 'markdown' ? 'previa-md' : 'previa-codigo';
+    // Both helpers escape their input; the renderer never sees raw markup from the file.
+    alvo.innerHTML = r.html || '';
+    corpo.appendChild(alvo);
+    if (r.truncado) {
+      const aviso = document.createElement('p');
+      aviso.className = 'dica';
+      aviso.textContent = `Showing the first ${fmt(r.lido)} of ${fmt(info.size)}. Open the file with the default app to read the rest.`;
+      corpo.appendChild(aviso);
+    }
+    return;
+  }
+  corpo.appendChild(cartaoSemPrevia(info, tipo === 'pasta' ? 'Folders are opened in the Files list, not previewed.' : ''));
+  } finally {
+    previaCarregando = false;
+    corpo.setAttribute('aria-busy', 'false');
+  }
+}
+
+function fecharPrevia() {
+  const d = $('dlgPreview');
+  const v = $('previewCorpo').querySelector('video, audio'); if (v) v.pause();
+  if (typeof d.close === 'function') { if (d.open) d.close(); } else d.removeAttribute('open');
+  $('previewCorpo').replaceChildren();
+  previaCaminho = null;
+  previaCarregando = false;
+  if (previaFoco && typeof previaFoco.focus === 'function') previaFoco.focus();
+  previaFoco = null;
+}
+$('btPreviewFechar').onclick = fecharPrevia;
+$('dlgPreview').addEventListener('close', () => {
+  const v = $('previewCorpo').querySelector('video, audio'); if (v) v.pause();
+  $('previewCorpo').replaceChildren();
+});
+$('btPreviewAbrir').onclick = async () => {
+  if (!previaCaminho) return;
+  const x = await chamar($('btPreviewAbrir'), 'openDriveFile', previaCaminho);
+  if (typeof x === 'string' && x) toast(x, true);
+};
+$('btPreviewHist').onclick = () => { if (previaCaminho) abrirVersoes(previaCaminho); };
+$('btFilesRaiz').onclick = () => abrirPasta('/');
+
+/** Archive Center > Browse: member list from the 7-Zip/WinRAR listing, nothing extracted. */
+async function abrirMembros(arquivo) {
+  const dlg = $('dlgPreview');
+  const corpo = $('previewCorpo');
+  previaCaminho = null;
+  $('dlgPreviewTitulo').textContent = arquivo.name;
+  $('previewMeta').textContent = 'Reading the archive index…';
+  corpo.replaceChildren();
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  const r = await chamar(null, 'archiveMembers', arquivo.entryPath);
+  if (!r) { corpo.innerHTML = '<p class="vazio">The archive contents could not be listed.</p>'; return; }
+  $('previewMeta').textContent = `${r.memberCount} member(s) · ${fmt(r.unpackedBytes || 0)} unpacked · ${r.extractor === 'winrar' ? 'WinRAR' : '7-Zip'} listing${r.encrypted ? ' · encrypted' : ''}`;
+  corpo.replaceChildren();
+  const tabela = document.createElement('table');
+  tabela.className = 'previa-tabela';
+  const cab = document.createElement('tr');
+  for (const titulo of ['Member', 'Size', 'Packed']) {
+    const th = document.createElement('th'); th.textContent = titulo; cab.appendChild(th);
+  }
+  tabela.appendChild(cab);
+  const membros = r.members.slice(0, MAX_MEMBROS_ARQUIVO);
+  for (const m of membros) {
+    const tr = document.createElement('tr');
+    const nome = document.createElement('td'); nome.textContent = m.path;
+    const tam = document.createElement('td'); tam.textContent = m.folder ? 'folder' : fmt(m.size || 0);
+    const pack = document.createElement('td'); pack.textContent = Number.isFinite(m.packedSize) ? fmt(m.packedSize) : '';
+    tr.append(nome, tam, pack); tabela.appendChild(tr);
+  }
+  corpo.appendChild(tabela);
+  if (r.memberCount > membros.length) {
+    const aviso = document.createElement('p');
+    aviso.className = 'dica';
+    aviso.textContent = `Showing the first ${membros.length} of ${r.memberCount} members. Extract the archive to see them all.`;
+    corpo.appendChild(aviso);
+  }
+  if (r.missingVolumes && r.missingVolumes.length) {
+    const aviso = document.createElement('p');
+    aviso.className = 'dica';
+    aviso.textContent = 'This set is missing at least one volume, so the listing may be incomplete.';
+    corpo.appendChild(aviso);
+  }
+}
+
+// ---------- Android contract (phase 7) ----------
+let contratoCache = null;
+async function carregarContratoAndroid() {
+  const alvo = $('andResumo');
+  if (!alvo) return;
+  if (!contratoCache) contratoCache = await chamar(null, 'androidContract');
+  const r = contratoCache;
+  if (!r) { alvo.textContent = 'The contract could not be read.'; return; }
+  const s = r.resumo;
+  alvo.textContent = `Contract v${s.contrato} · index v${s.versaoIndice} (${s.arquivoIndice}) · ${s.cifra} · parts up to ${(s.pedacoMaximoBytes / 1024).toFixed(0)} KiB · dedupe from ${(s.dedupeMinimoBytes / 1048576).toFixed(0)} MiB. ${s.nota}`;
+  $('andDetalhe').textContent = JSON.stringify(r.contrato, null, 2);
+}
+$('btAndSalvar').onclick = async () => {
+  const caminho = await chamar($('btAndSalvar'), 'salvarContratoAndroid');
+  if (caminho) toast(`Contract saved to ${caminho}`);
+};
+$('btAndValidar').onclick = async () => {
+  const r = await chamar($('btAndValidar'), 'validarIndice');
+  if (!r) return;
+  const alvo = $('andResultado');
+  if (r.ok) {
+    alvo.textContent = `${r.arquivo} matches contract v${(contratoCache && contratoCache.resumo.contrato) || 1}.`;
+    toast('The snapshot follows the contract.');
+  } else {
+    const amostra = r.problemas.slice(0, 5).map((p) => `${p.caminho || '(root)'}: ${p.motivo}`).join(' · ');
+    alvo.textContent = `${r.problemas.length} problem(s): ${amostra}`;
+    toast('The snapshot does not follow the contract.', true);
+  }
+};
+
 function renderTrash(items = []) {
   const el = $('recycleList'); if (!el) return;
   const sig = JSON.stringify(items);
@@ -400,8 +726,27 @@ function renderAccountSelector(s) {
   $('accountSelect').classList.toggle('oculto', accounts.length < 2);
 }
 
+let helloPedido = false;
+/** Asks the main process for the cached Windows Hello state; render() stays synchronous. */
+function pedirHelloInfo(forcar = false) {
+  if (helloPedido && !forcar) return;
+  helloPedido = true;
+  chamar(null, 'helloInfo', forcar).then((r) => {
+    if (!r || !estado) return;
+    if (estado.lock) { estado.lock.helloDisponivel = !!r.disponivel; estado.lock.helloMotivo = r.motivo || null; }
+    if (estado.locked) mostrarBloqueio(estado.lock || {});
+    else renderLock(estado.lock);
+  }).catch(() => {});
+}
+
 function render(s) {
   estado = s;
+  if (s && s.locked) {
+    mostrarBloqueio(s.lock || { locked: true });
+    if (s.lock && s.lock.hello) pedirHelloInfo();
+    return;
+  }
+  esconderBloqueio();
   renderAccountSelector(s);
   document.body.classList.toggle('light', s.theme === 'light');
   document.documentElement.dataset.glass = ['low', 'balanced', 'high', 'off'].includes(s.glass) ? s.glass : (document.documentElement.dataset.glass || 'balanced');
@@ -409,6 +754,9 @@ function render(s) {
   renderTrash(s.recycleBin || []);
   renderRecovery(s);
   const logado = s.status === 'conectado' || s.status === 'montado';
+  renderRota(s.connection);
+  renderLock(s.lock);
+  if (s.lock && s.lock.enabled) pedirHelloInfo();
   if (s.versao) $('versaoApp').textContent = 'v' + s.versao;
   // The header carries navigation only after sign-in. Before that the window has a single job —
   // take the app key (public build) or show the QR code — so Options and Log stay out of the way.
@@ -472,8 +820,10 @@ function render(s) {
   const mi = s.miniaturas;
   $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Off. Windows can still create thumbnails on demand.' : mi.pausadoPorPerfil ? 'Paused by Low RAM & CPU profile; Windows can still create thumbnails on demand.' : mi.pausadoPorRecursos ? 'Paused while measured system resource pressure is high; it resumes when pressure eases.' : !s.mounted ? 'Available when the drive is mounted.'
     : mi.rodando ? 'Preparing thumbnails from the folder you opened…' : 'Idle; only opened folders are prepared, in small batches.';
-  $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${s.previas.arquivos.toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
+  $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${(s.previas.arquivos || 0).toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
+  renderDedupe(s);
+  renderBackup(s.backup);
   renderCifra(s.cifra);
   renderChave(s.apiKey);
 
@@ -496,10 +846,18 @@ function render(s) {
         cancel.onclick = async (e) => { if (await chamar(e.currentTarget, 'cancelUpload', a.id)) toast('Upload cancelled.'); };
         el.appendChild(cancel);
       }
-      el.appendChild(Object.assign(document.createElement('div'), { className: 'barra', innerHTML: `<i style="width:${pct.toFixed(1)}%"></i>` }));
+      // CSP (style-src 'self') blocks inline style attributes, so the width goes through the CSSOM.
+      const barra = document.createElement('div');
+      barra.className = 'barra';
+      const preenchido = document.createElement('i');
+      preenchido.style.width = `${pct.toFixed(1)}%`;
+      barra.appendChild(preenchido);
+      el.appendChild(barra);
       at.appendChild(el);
     }
   }
+  // The Files card loads on first paint after sign-in (and never fights a folder the user opened).
+  if (logado && !pastaAtual && !pastaTentada && !pastaCarregando && telaAtual === 'unidade' && $('filesLista')) abrirPasta('/');
   const log = $('log');
   const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
   log.textContent = s.log.join('\n');
@@ -519,6 +877,7 @@ $('accountSelect').addEventListener('change', async () => {
   qrPedido = false;
   aba = 'qr';
   editandoChave = false;
+  pastaAtual = null; pastaTentada = false;
   if (telaAtual === 'opcoes') carregarOpcoes();
   if (telaAtual === 'sync') carregarConversas();
   if (telaAtual === 'archives') renderArchives(s);
@@ -552,6 +911,8 @@ document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', asy
     const data = await chamar(null, 'archiveCenter');
     if (data) { archiveExtractor = data.extractor; if (estado) render(estado); }
   }
+  if (telaAtual === 'unidade' && estado && (estado.status === 'conectado' || estado.status === 'montado')) abrirPasta(pastaAtual || '/');
+  if (telaAtual === 'registro') carregarContratoAndroid();
   if (estado) render(estado);
 }));
 
@@ -602,6 +963,11 @@ $('btWinfsp').onclick = async () => { toast('Installing WinFsp... confirm the Wi
 $('btDesmontar').onclick = () => chamar($('btDesmontar'), 'desmontar');
 $('driveSearch').addEventListener('input', () => { clearTimeout(libraryTimer); libraryTimer = setTimeout(searchLibrary, 250); });
 $('favoritesOnly').addEventListener('change', searchLibrary);
+for (const id of ['searchKind', 'searchSize', 'searchDate']) {
+  const el = $(id);
+  if (el) el.addEventListener('change', searchLibrary);
+}
+$('driveSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(libraryTimer); searchLibrary(); } });
 $('btEmptyTrash').onclick = async () => { if (confirm('Permanently delete everything in the Recycle Bin?')) { if (await chamar($('btEmptyTrash'), 'emptyTrash')) { toast('Recycle Bin emptied.'); $('recycleList').dataset.sig = ''; } } };
 $('btPauseUploads').onclick = async () => { if (await chamar($('btPauseUploads'), 'pauseUploads')) toast('Uploads paused.'); };
 $('btResumeUploads').onclick = async () => { if (await chamar($('btResumeUploads'), 'resumeUploads')) toast('Uploads resumed.'); };
@@ -652,6 +1018,10 @@ async function carregarOpcoes() {
   sel.value = String(o.cachePreviasMB);
   pastaCacheEscolhida = undefined;
   $('infoPastaCache').textContent = o.pastaCache;
+  $('optSyncRemoto').checked = o.syncRemotoAuto !== false;
+  $('optSyncRemotoMin').value = String(o.syncRemotoMin || 5);
+  $('optDedupe').checked = o.dedupe !== false;
+  $('optVersoes').value = String(o.versoesMax === undefined ? 5 : o.versoesMax);
   atualizaModo();
 }
 $('btPastaCache').onclick = async () => {
@@ -739,22 +1109,132 @@ $('btLimparChave').onclick = async () => {
 };
 
 // ---------- optional encryption ----------
+function renderBackup(b) {
+  if (!b) return;
+  if (document.activeElement !== $('optBackupOrigem')) $('optBackupOrigem').value = b.origem || '';
+  if (document.activeElement !== $('optBackupDestino')) $('optBackupDestino').value = b.destino || '';
+  $('optBackupAtivo').checked = !!b.ativo;
+  $('optBackupVigiar').checked = b.vigiar !== false;
+  $('optBackupApagar').checked = !!b.apagarRemovidos;
+  $('optBackupIntervalo').value = String(b.intervaloMin || 0);
+  const partes = [];
+  if (!b.origem) partes.push('No folder chosen yet.');
+  else if (b.rodando) partes.push('Backing up…');
+  else if (b.ultimoResultado) {
+    const u = b.ultimoResultado;
+    partes.push(`Last run: ${u.novos} new, ${u.alterados} changed, ${u.duplicados} already stored, ${u.removidos} removed, ${u.falhas} failure(s).`);
+  } else if (b.manifestoEm) partes.push(`Last snapshot ${new Date(b.manifestoEm).toLocaleString()} with ${b.arquivosNoManifesto} file(s).`);
+  else partes.push('Not backed up yet.');
+  if (b.vigia && b.origem) partes.push(b.vigia.ativo ? 'Watching the folder for changes.' : (b.vigia.erro || 'Not watching.'));
+  if (b.checkpoints && b.checkpoints.pendentes) partes.push(`${b.checkpoints.pendentes} interrupted upload(s) will resume (${fmt(b.checkpoints.bytes)}).`);
+  if (b.erro) partes.push(`Error: ${b.erro}`);
+  $('infoBackup').textContent = partes.join(' ');
+}
+$('btEscolherBackup').onclick = async () => {
+  const pasta = await chamar($('btEscolherBackup'), 'chooseBackupFolder');
+  if (!pasta) return;
+  $('optBackupOrigem').value = pasta;
+  if (!$('optBackupDestino').value) $('optBackupDestino').value = '/Backup/' + pasta.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+};
+$('btSalvarBackup').onclick = async () => {
+  const cfg = {
+    ativo: $('optBackupAtivo').checked, origem: $('optBackupOrigem').value, destino: $('optBackupDestino').value,
+    intervaloMin: Number($('optBackupIntervalo').value), vigiar: $('optBackupVigiar').checked, apagarRemovidos: $('optBackupApagar').checked,
+  };
+  const r = await chamar($('btSalvarBackup'), 'backupSave', cfg);
+  if (r) { toast('Backup settings saved.'); renderBackup(r); }
+};
+$('btBackupAgora').onclick = async () => {
+  const r = await chamar($('btBackupAgora'), 'backupNow');
+  if (r) { toast('Backup finished.'); renderBackup(r); }
+};
+$('btSalvarRemoto').onclick = async () => {
+  if (await chamar($('btSalvarRemoto'), 'salvarOpcoes', { syncRemotoAuto: $('optSyncRemoto').checked, syncRemotoMin: Number($('optSyncRemotoMin').value) })) toast('Saved.');
+};
+
+function renderDedupe(s) {
+  const el = $('infoDedupe');
+  if (!el) return;
+  const d = s.dedupe || {};
+  const v = s.versoes || {};
+  const partes = [];
+  if (d.ativo !== false) partes.push(d.arquivos ? `Identical content already saved: ${d.arquivos} copy(ies) in ${d.grupos} group(s) — no extra space used.` : 'No identical content detected yet.');
+  else partes.push('Duplicate detection is off.');
+  partes.push(v.versoes ? `Versions stored: ${v.versoes} for ${v.caminhos} file(s), using ${fmt(v.bytes)}.` : 'No older versions stored.');
+  el.textContent = partes.join(' ');
+}
+
+let versaoCaminho = null;
+async function abrirVersoes(caminho) {
+  versaoCaminho = caminho;
+  const dlg = $('dlgVersoes');
+  $('versoesCaminho').textContent = caminho;
+  const lista = $('versoesLista');
+  lista.innerHTML = '<p class="vazio">Loading versions…</p>';
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  const r = await chamar(null, 'versions', caminho);
+  if (!r) { lista.innerHTML = '<p class="vazio">Could not read the versions.</p>'; return; }
+  lista.replaceChildren();
+  const atual = document.createElement('div');
+  atual.className = 'file-result';
+  const nome = document.createElement('span'); nome.className = 'file-path'; nome.textContent = 'Current content';
+  const tam = document.createElement('small'); tam.textContent = fmt(r.current.size);
+  atual.append(nome, tam);
+  lista.appendChild(atual);
+  if (!r.versions.length) {
+    const vazio = document.createElement('p'); vazio.className = 'vazio';
+    vazio.textContent = r.max > 0 ? 'This file was never overwritten since versions were turned on.' : 'Version history is off in Options.';
+    lista.appendChild(vazio);
+    return;
+  }
+  for (const v of r.versions) {
+    const row = document.createElement('div'); row.className = 'file-result';
+    const nomeV = document.createElement('span'); nomeV.className = 'file-path';
+    nomeV.textContent = new Date(v.at).toLocaleString();
+    const tamV = document.createElement('small'); tamV.textContent = fmt(v.size);
+    const restaurar = document.createElement('button'); restaurar.className = 'sec'; restaurar.textContent = 'Restore';
+    restaurar.onclick = async () => {
+      if (!confirm('Restore this version? The content that is there now becomes a version too, so you can go back.')) return;
+      const x = await chamar(restaurar, 'restoreVersion', caminho, v.at);
+      if (x) { toast('Version restored.'); abrirVersoes(caminho); if (telaAtual === 'unidade') searchLibrary(); }
+    };
+    const apagar = document.createElement('button'); apagar.className = 'sec'; apagar.textContent = 'Delete';
+    apagar.onclick = async () => {
+      if (!confirm('Delete this stored version? Its messages are removed from Telegram.')) return;
+      const x = await chamar(apagar, 'deleteVersion', caminho, v.at);
+      if (x) { toast('Version deleted.'); abrirVersoes(caminho); }
+    };
+    row.append(nomeV, tamV, restaurar, apagar);
+    lista.appendChild(row);
+  }
+}
+$('btVersoesFechar').onclick = () => { const d = $('dlgVersoes'); if (typeof d.close === 'function') d.close(); else d.removeAttribute('open'); };
+
 function renderCifra(c) {
   if (!c) return;
   $('cifraNova').classList.toggle('oculto', c.existe);
   $('cifraDesbloq').classList.toggle('oculto', !c.precisaSenha);
   $('cifraAtiva').classList.toggle('oculto', !(c.existe && c.desbloqueada));
   if (document.activeElement !== $('optCifrar')) $('optCifrar').checked = c.ligado;
+  $('cifraDigital').textContent = c.existe && c.id ? `Key fingerprint ${c.id} — the same code appears on every computer that uses this key.` : '';
   $('cifraStatus').textContent = !c.existe ? 'Off.'
     : c.precisaSenha ? 'This account has encrypted files. Enter the password to open them on this computer.'
     : c.ligado ? '🔒 On: the next uploaded files are encrypted.' : 'Off for the next uploads (files already encrypted still open).';
 }
 const limpaSenhas = () => ['cifraSenha1', 'cifraSenha2', 'cifraSenhaDesbloq', 'cifraAtual', 'cifraNova1', 'cifraNova2'].forEach((id) => { $(id).value = ''; });
+$('btSalvarDedupe').onclick = async () => {
+  const r = await chamar($('btSalvarDedupe'), 'salvarOpcoes', { dedupe: $('optDedupe').checked, versoesMax: Number($('optVersoes').value) });
+  if (r) { toast('Duplicates and versions saved.'); carregarOpcoes(); }
+};
 $('btCifraLigar').onclick = async () => {
   if ($('cifraSenha1').value.length < 6) return toast('The password must be at least 6 characters.', true);
   if ($('cifraSenha1').value !== $('cifraSenha2').value) return toast('The two passwords are not the same.', true);
   if (!confirm('Write this password down somewhere safe. If you forget it, nobody can open the encrypted files. Turn on encryption?')) return;
   if (await chamar($('btCifraLigar'), 'cifraLigar', $('cifraSenha1').value)) { limpaSenhas(); toast('Encryption on.'); }
+};
+$('btKitRecuperacao').onclick = async () => {
+  if (!confirm('The recovery kit contains your key wrapped with your password. Anyone with the file AND the password can open the encrypted files. Save it somewhere safe?')) return;
+  if (await chamar($('btKitRecuperacao'), 'exportRecoveryKit')) toast('Recovery kit saved.');
 };
 $('btCifraDesbloq').onclick = async () => {
   if (await chamar($('btCifraDesbloq'), 'cifraDesbloquear', $('cifraSenhaDesbloq').value)) { limpaSenhas(); toast('Password accepted: the encrypted files open here now.'); }
@@ -802,6 +1282,12 @@ function renderSync(sy) {
   else st.textContent = sy.marcadas ? `${sy.marcadas} chat(s) selected. Click Sync now.` : 'Not synced yet. Select the chats below and click Sync now.';
   $('syncBarra').classList.toggle('oculto', !sy.rodando);
   $('btSincronizar').disabled = !!sy.rodando;
+  const rem = sy.remoto || null;
+  if (rem && $('infoRemoto')) {
+    $('infoRemoto').textContent = rem.auto === false
+      ? 'Automatic check is off: use Sync now when you switch computers.'
+      : `Checking every ${rem.intervaloMin} minute(s)${sy.ultimaBusca ? ` · last check ${quando(sy.ultimaBusca)}` : ''} · ${rem.total || 0} conflict(s) to settle.`;
+  }
   if (!syncFilterDirty) {
     const f = sy.filter || { categories: ['Photos', 'Videos', 'Music', 'Documents', 'Programs', 'Archives', 'Other'], maxSizeMB: 0 };
     document.querySelectorAll('[data-filter-category]').forEach((x) => { x.checked = f.categories.includes(x.dataset.filterCategory); });
@@ -907,6 +1393,274 @@ $('btSincronizar').onclick = async () => {
 $('btBuscar').onclick = async () => {
   const r = await chamar($('btBuscar'), 'buscarMudancas');
   if (r !== null) toast(r === true ? 'Changes from the other computer applied.' : 'Everything is already the same.');
+};
+
+// ---------- connection route (proxy) ----------
+// The same dialog opens before sign-in and from Options, so a user behind a blocked network can
+// route the connection before the QR code ever needs Telegram.
+const PROXY_DEFAULT_PORTS = { direct: 443, mtproxy: 443, socks5: 1080 };
+
+function proxyCamposVisiveis() {
+  const tipo = $('proxyTipo').value;
+  if (!$('proxyCampos')) return;
+  $('proxyCampos').classList.toggle('oculto', tipo === 'direct');
+  $('lblProxySecret').classList.toggle('oculto', tipo !== 'mtproxy');
+  $('lblProxyCred').classList.toggle('oculto', tipo !== 'socks5');
+  $('proxyAviso').textContent = tipo === 'mtproxy'
+    ? 'MTProto: paste the secret exactly as the link shows it (32 hex characters, or dd… / ee…). A Fake-TLS (ee…) proxy needs a TLS wrapper this build does not provide, so it usually refuses the connection.'
+    : tipo === 'socks5' ? 'SOCKS5: username and password are optional. HTTP proxies are not supported by the Telegram transport.' : '';
+}
+
+function renderRota(c) {
+  const ativa = !!(c && c.type && c.type !== 'direct');
+  const chip = $('rotaConexao');
+  if (chip) {
+    chip.classList.toggle('oculto', !ativa);
+    chip.classList.toggle('ativa', ativa);
+    chip.textContent = ativa ? c.label : '';
+  }
+  const st = $('rotaStatus');
+  if (st) {
+    st.textContent = !c ? '' : ativa
+      ? `Saved: ${c.label}.${c.inUse && c.inUse !== c.label ? ` The current connection still uses ${c.inUse}; the new route is used on the next connect.` : ''}`
+      : 'Saved: direct connection (no proxy).';
+  }
+  const lg = $('rotaLogin');
+  if (lg) lg.textContent = ativa ? `Connection route: ${c.label}` : '';
+}
+
+function proxyLerForm() {
+  const tipo = $('proxyTipo').value;
+  return {
+    type: tipo,
+    host: $('proxyHost').value.trim(),
+    port: Number($('proxyPort').value) || PROXY_DEFAULT_PORTS[tipo] || 443,
+    secret: $('proxySecret').value.trim(),
+    username: $('proxyUser').value.trim(),
+    password: $('proxyPass').value,
+  };
+}
+
+async function abrirProxy() {
+  const info = await chamar(null, 'proxyInfo');
+  const tipo = info && info.type ? info.type : 'direct';
+  $('proxyTipo').value = ['direct', 'mtproxy', 'socks5'].includes(tipo) ? tipo : 'direct';
+  $('proxyHost').value = (info && info.host) || '';
+  $('proxyPort').value = String((info && info.port) || 443);
+  $('proxyUser').value = (info && info.username) || '';
+  $('proxySecret').value = '';
+  $('proxyPass').value = '';
+  $('proxySecret').placeholder = info && info.hasSecret ? 'saved secret (leave blank to keep it)' : 'hex secret (dd… or ee… accepted)';
+  $('proxyPass').placeholder = info && info.hasPassword ? 'saved password (leave blank to keep it)' : 'optional';
+  $('proxyLink').value = '';
+  $('proxyResultado').textContent = '';
+  $('erroProxy').classList.add('oculto');
+  proxyCamposVisiveis();
+  const dlg = $('dlgProxy');
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  setTimeout(() => $('proxyTipo').focus(), 30);
+}
+
+$('btProxyLogin').onclick = abrirProxy;
+$('btProxyOpcoes').onclick = abrirProxy;
+$('btProxyFechar').onclick = () => { const d = $('dlgProxy'); if (typeof d.close === 'function') d.close(); else d.removeAttribute('open'); };
+$('proxyTipo').addEventListener('change', () => {
+  const tipo = $('proxyTipo').value;
+  const atual = Number($('proxyPort').value);
+  if (!atual || Object.values(PROXY_DEFAULT_PORTS).includes(atual)) $('proxyPort').value = String(PROXY_DEFAULT_PORTS[tipo] || 443);
+  proxyCamposVisiveis();
+});
+$('btProxyImportar').onclick = async () => {
+  const link = $('proxyLink').value.trim();
+  if (!link) return toast('Paste a proxy link first.', true);
+  const r = await chamar($('btProxyImportar'), 'linkProxy', link);
+  if (!r) return;
+  $('proxyTipo').value = r.type;
+  $('proxyHost').value = r.host;
+  $('proxyPort').value = String(r.port);
+  $('proxyUser').value = r.username || '';
+  $('proxyPass').value = r.password || '';
+  $('proxySecret').value = r.secret || '';
+  proxyCamposVisiveis();
+  toast('Proxy link imported. Test it, then save the route.');
+};
+$('btProxyTestar').onclick = async () => {
+  const tipo = $('proxyTipo').value;
+  $('proxyResultado').textContent = 'Testing the route...';
+  const r = await chamar($('btProxyTestar'), 'testarProxy', tipo === 'direct' ? { type: 'direct' } : proxyLerForm());
+  if (!r) { $('proxyResultado').textContent = ''; return; }
+  $('proxyResultado').textContent = r.message;
+  toast(r.message, !r.ok);
+};
+$('btProxySalvar').onclick = async () => {
+  const tipo = $('proxyTipo').value;
+  const r = await chamar($('btProxySalvar'), 'salvarProxy', tipo === 'direct' ? { type: 'direct' } : proxyLerForm());
+  if (!r) return;
+  const dlg = $('dlgProxy');
+  if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open');
+  toast(r.applied === 'now' ? `Route saved: ${r.label}. Reconnecting through it now.`
+    : r.applied === 'next-connect' ? `Route saved: ${r.label}. The mounted drive keeps the current route until it is mounted again.`
+      : r.applied === 'restarted-qr' ? `Route saved: ${r.label}. The QR code is being generated again through it.`
+        : r.applied === 'after-sign-in' ? `Route saved: ${r.label}. It is used once this sign-in finishes.`
+          : `Route saved: ${r.label}. It is used on the next sign-in.`);
+  carregarOpcoes();
+  recarregarEstado();
+};
+
+// ---------- app lock ----------
+let bloqueioVisivel = false;
+function mostrarBloqueio(lock) {
+  const el = $('telaBloqueio');
+  if (!el) return;
+  // State pushes keep arriving while locked, so only the first one may reset the field and steal
+  // focus; otherwise the PIN being typed would be wiped mid-entry.
+  const jaVisivel = bloqueioVisivel;
+  el.classList.remove('oculto');
+  bloqueioVisivel = true;
+  const espera = Number(lock.retryAfterMs) || 0;
+  $('bloqueioDica').textContent = espera > 0
+    ? `Too many wrong PINs. Try again in ${Math.ceil(espera / 1000)} seconds.`
+    : 'Enter your PIN to continue.';
+  $('btDesbloquear').disabled = espera > 0;
+  const helloPronto = !!(lock.hello && lock.helloDisponivel);
+  $('btDesbloquearHello').classList.toggle('oculto', !helloPronto);
+  $('helloEstadoBloqueio').textContent = lock.hello && !lock.helloDisponivel && lock.helloMotivo ? lock.helloMotivo : '';
+  if (!jaVisivel) {
+    $('pinEntrada').value = '';
+    $('erroPin').classList.add('oculto');
+    setTimeout(() => $('pinEntrada').focus(), 30);
+  }
+}
+function esconderBloqueio() {
+  if (!bloqueioVisivel) return;
+  bloqueioVisivel = false;
+  $('telaBloqueio').classList.add('oculto');
+  $('pinEntrada').value = '';
+  $('erroPin').classList.add('oculto');
+  $('btDesbloquear').disabled = false;
+}
+async function tentarDesbloquear() {
+  const pin = $('pinEntrada').value.trim();
+  const erroEl = $('erroPin');
+  erroEl.classList.add('oculto');
+  if (!pin) { erroEl.textContent = 'Enter your PIN.'; erroEl.classList.remove('oculto'); return; }
+  const botao = $('btDesbloquear');
+  botao.disabled = true;
+  try {
+    const r = await api.lockDesbloquear(pin);
+    if (!r.ok) {
+      erroEl.textContent = r.error;
+      erroEl.classList.remove('oculto');
+      $('pinEntrada').value = '';
+      $('pinEntrada').focus();
+      return;
+    }
+    esconderBloqueio();
+    if (r.data && r.data.remounted) toast('Unlocked. The drive was mounted again.');
+    const s = await chamar(null, 'estado');
+    if (s) render(s);
+  } finally { botao.disabled = false; }
+}
+$('btDesbloquear').onclick = tentarDesbloquear;
+$('btDesbloquearHello').onclick = async () => {
+  const botao = $('btDesbloquearHello');
+  const erroEl = $('erroPin');
+  erroEl.classList.add('oculto');
+  botao.disabled = true;
+  try {
+    const r = await api.lockDesbloquearHello();
+    if (!r.ok) {
+      erroEl.textContent = r.error;
+      erroEl.classList.remove('oculto');
+      return;
+    }
+    esconderBloqueio();
+    if (r.data && r.data.remounted) toast('Unlocked. The drive was mounted again.');
+    const s = await chamar(null, 'estado');
+    if (s) render(s);
+  } finally { botao.disabled = false; }
+};
+$('pinEntrada').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tentarDesbloquear(); } });
+$('pinTeclado').addEventListener('click', (e) => {
+  const alvo = e.target.closest('[data-pin]');
+  if (!alvo) return;
+  const input = $('pinEntrada');
+  const valor = alvo.dataset.pin;
+  if (valor === 'limpar') input.value = '';
+  else if (valor === 'apagar') input.value = input.value.slice(0, -1);
+  else if (input.value.length < 6) input.value += valor;
+  input.focus();
+});
+
+function renderLock(lock) {
+  if (!lock || !$('lockDesligado')) return;
+  $('lockDesligado').classList.toggle('oculto', lock.enabled);
+  $('lockLigado').classList.toggle('oculto', !lock.enabled);
+  $('lockStatus').textContent = !lock.enabled
+    ? 'Off: the window opens without a PIN.'
+    : `On${lock.autoLockMinutes ? ` · locks after ${lock.autoLockMinutes} minute(s) idle` : ' · idle auto-lock off'}${lock.unmountWhenLocked ? ' · the drive is unmounted while locked' : ''}.`;
+  if (document.activeElement !== $('lockAutoMinOn')) $('lockAutoMinOn').value = String(lock.autoLockMinutes);
+  if (document.activeElement !== $('lockAutoMin')) $('lockAutoMin').value = String(lock.autoLockMinutes || 5);
+  if (document.activeElement !== $('lockUnmountOn')) $('lockUnmountOn').checked = !!lock.unmountWhenLocked;
+  if (document.activeElement !== $('lockUnmount')) $('lockUnmount').checked = !!lock.unmountWhenLocked;
+  if (document.activeElement !== $('lockHelloOn')) $('lockHelloOn').checked = !!lock.hello;
+  $('lockHelloEstado').textContent = !lock.helloDisponivel
+    ? (lock.helloMotivo || 'Checking Windows Hello on this PC…')
+    : (lock.hello ? 'Windows Hello is on: the lock screen offers fingerprint, face or Windows PIN. Your Tele2Drive PIN keeps working as the fallback.' : 'Windows Hello is available on this PC. Turn it on to unlock the window with fingerprint, face or Windows PIN.');
+}
+$('btLockHelloSalvar').onclick = async () => {
+  const ativo = $('lockHelloOn').checked;
+  const pin = $('lockHelloPin').value.trim();
+  if (ativo && !pin) return toast('Enter your PIN to turn on Windows Hello unlock.', true);
+  const r = await chamar($('btLockHelloSalvar'), 'helloAtivar', pin, ativo);
+  if (!r) return;
+  $('lockHelloPin').value = '';
+  toast(ativo ? 'Windows Hello unlock is on.' : 'Windows Hello unlock is off.');
+  const s = await chamar(null, 'estado');
+  if (s) render(s);
+};
+const opcoesLock = () => ({ autoLockMinutes: Number($('lockLigado').classList.contains('oculto') ? $('lockAutoMin').value : $('lockAutoMinOn').value), unmountWhenLocked: $('lockLigado').classList.contains('oculto') ? $('lockUnmount').checked : $('lockUnmountOn').checked });
+$('btLockLigar').onclick = async () => {
+  const pin = $('lockPin1').value.trim();
+  const repetir = $('lockPin2').value.trim();
+  if (pin !== repetir) return toast('The two PINs are not the same.', true);
+  if (!/^\d{4,6}$/.test(pin)) return toast('The PIN must be 4 to 6 digits.', true);
+  const o = opcoesLock();
+  const r = await chamar($('btLockLigar'), 'lockLigar', { pin, autoLockMinutes: o.autoLockMinutes, unmountWhenLocked: o.unmountWhenLocked });
+  if (!r) return;
+  $('lockPin1').value = ''; $('lockPin2').value = '';
+  toast('App lock is on.');
+  recarregarEstado();
+};
+$('btLockSalvarOpcoes').onclick = async () => {
+  const r = await chamar($('btLockSalvarOpcoes'), 'lockOpcoes', opcoesLock());
+  if (r) { toast('Lock options saved.'); recarregarEstado(); }
+};
+$('btLockAgora').onclick = async () => {
+  const r = await chamar($('btLockAgora'), 'lockAgora');
+  if (!r) return;
+  mostrarBloqueio(r);
+};
+$('btLockTrocar').onclick = async () => {
+  const atual = $('lockPinAtual').value.trim();
+  const novo = $('lockPinNovo').value.trim();
+  if (!/^\d{4,6}$/.test(novo)) return toast('The new PIN must be 4 to 6 digits.', true);
+  const o = opcoesLock();
+  const r = await chamar($('btLockTrocar'), 'lockLigar', { currentPin: atual, pin: novo, autoLockMinutes: o.autoLockMinutes, unmountWhenLocked: o.unmountWhenLocked });
+  if (!r) return;
+  $('lockPinAtual').value = ''; $('lockPinNovo').value = '';
+  toast('PIN changed.');
+  recarregarEstado();
+};
+$('btLockDesligar').onclick = async () => {
+  const pin = $('lockPinAtual').value.trim();
+  if (!pin) return toast('Enter the current PIN to turn the lock off.', true);
+  if (!confirm('Turn off the app lock? The window will open without a PIN.')) return;
+  const r = await chamar($('btLockDesligar'), 'lockDesligar', pin);
+  if (!r) return;
+  $('lockPinAtual').value = '';
+  toast('App lock is off.');
+  recarregarEstado();
 };
 
 api.aoMudarEstado(render);

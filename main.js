@@ -1,14 +1,18 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Engine } = require('./src/engine');
 const { validarChave } = require('./src/telegram');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { winfspInstalled, freeLetters } = require('./src/mount');
 const { isUnconnectedAccountProfile } = require('./src/account-profile');
 const atualizacao = require('./src/atualizacao');
+const appLock = require('./src/app-lock');
+const helloMod = require('./src/hello');
+const androidContrato = require('./src/contrato-android');
+const proxyModule = require('./src/proxy');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
 // to the personal build without sharing settings, login or index. This must run BEFORE the
@@ -33,7 +37,7 @@ const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'w
 //  - se o DPAPI não estiver disponível, cifra com uma chave local (AES-256-GCM) em vez de texto puro;
 //  - se a decifragem falhar uma vez, o valor original é mantido no arquivo (o login não se perde);
 //  - cópia de segurança (config.json.bak) usada se o config.json corromper (ex.: queda de energia).
-const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra'];
+const SECRET_KEYS = ['apiHash', 'session', 'chaveCifra', 'proxySecret', 'proxyPassword'];
 const naoLidos = new Map(); // segredos não lidos, preservados por arquivo de conta
 // Registro em arquivo (dados\registro.log) — ajuda a entender problemas sem precisar de console.
 const arqRegistro = path.join(dataDir, 'registro.log');
@@ -112,6 +116,131 @@ function loadConfig() {
 }
 function saveConfig(cfg) { return saveConfigFile(configFile, cfg); }
 
+// ---------- App lock (optional PIN in front of the window) ----------
+// The PIN hash lives in the primary profile config, so every Telegram account shares one lock.
+const lockState = { locked: false, since: 0, mountedLetter: null };
+const lockAttempts = new appLock.AttemptLimiter();
+// Windows Hello is a second unlock path next to the PIN; see src/hello.js for the safety rules.
+const hello = helloMod.criar({ exec: (arquivo, args, opcoes) => new Promise((resolve, reject) => {
+  execFile(arquivo, args, opcoes, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stdout, stderr })) : resolve({ stdout, stderr })));
+}), log: (m) => registrar(m) });
+let lockWatcher = null;
+
+function lockProfile() { return accountProfiles.get('default') || null; }
+function lockConfig() { const p = lockProfile(); return p ? p.config : config; }
+function saveLockConfig() { const p = lockProfile(); if (p) p.engine.saveConfig(p.config); }
+function activeLock() { return appLock.readLock(lockConfig()); }
+let helloEstado = null;   // cached availability probe, refreshed by helloInfo and the Options screen
+function lockPublic() {
+  const l = activeLock();
+  return {
+    enabled: l.enabled,
+    locked: lockState.locked,
+    autoLockMinutes: l.autoLockMinutes,
+    unmountWhenLocked: l.unmountWhenLocked,
+    hello: l.hello,
+    helloDisponivel: !!(helloEstado && helloEstado.disponivel),
+    helloMotivo: helloEstado ? helloEstado.motivo : null,
+    retryAfterMs: lockAttempts.retryAfterMs(),
+    remainingAttempts: lockAttempts.remainingAttempts,
+  };
+}
+function lockedSnapshot() {
+  const l = lockConfig();
+  return {
+    locked: true,
+    status: 'locked',
+    theme: l.theme === 'light' ? 'light' : 'dark',
+    language: l.language === 'si' ? 'si' : 'en',
+    glass: ['low', 'balanced', 'high', 'off'].includes(l.glass) ? l.glass : 'balanced',
+    versao: app.getVersion(),
+    accounts: [],
+    lock: lockPublic(),
+  };
+}
+function temTransferenciaAtiva() {
+  return [...accountProfiles.values()].some((p) => p.engine && p.engine.server
+    && [...p.engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo'));
+}
+async function lockApp(reason = 'manual') {
+  const l = activeLock();
+  if (!l.enabled || lockState.locked) return lockPublic();
+  if (reason === 'idle' && temTransferenciaAtiva()) return lockPublic(); // never cut an upload short
+  lockState.locked = true;
+  lockState.since = Date.now();
+  lockState.mountedLetter = engine && engine.mounter.letter ? engine.mounter.letter : null;
+  lockAttempts.registerSuccess();
+  // The lock screen decides whether to offer Windows Hello; probe it (cached) and refresh the view.
+  if (l.hello) {
+    hello.disponibilidade().then((r) => { helloEstado = r; if (lockState.locked) sendActiveState(); }).catch(() => {});
+  }
+  registrar(`App lock: locked (${reason})`);
+  if (l.unmountWhenLocked && engine && engine.mounter.letter) {
+    await engine.unmount().catch((e) => engine.log('Unmount while locking failed:', e.message));
+  }
+  send('estado', lockedSnapshot());
+  updateTray();
+  return lockPublic();
+}
+async function unlockApp(pin) {
+  const l = activeLock();
+  if (!l.enabled || !lockState.locked) { lockState.locked = false; return { unlocked: true, lock: lockPublic() }; }
+  const esperar = lockAttempts.retryAfterMs();
+  if (esperar > 0) throw new Error(`Too many wrong PINs. Try again in ${Math.ceil(esperar / 1000)}s.`);
+  if (!appLock.verifyPin(l.record, pin)) {
+    lockAttempts.registerFailure();
+    const bloqueio = lockAttempts.retryAfterMs();
+    registrar('App lock: wrong PIN');
+    throw new Error(bloqueio > 0
+      ? `Wrong PIN. Wait ${Math.ceil(bloqueio / 1000)}s before trying again.`
+      : `Wrong PIN. ${lockAttempts.remainingAttempts} attempt(s) left.`);
+  }
+  lockAttempts.registerSuccess();
+  return concluirDesbloqueio('App lock: unlocked');
+}
+
+/** Shared tail of every unlock path (PIN or Windows Hello). */
+function concluirDesbloqueio(motivo) {
+  const letra = lockState.mountedLetter;
+  lockState.locked = false; lockState.mountedLetter = null; lockState.since = 0;
+  registrar(motivo);
+  sendActiveState();
+  updateTray();
+  if (letra) doMount(letra).catch((e) => engine && engine.log('Remount after unlock failed:', e.message));
+  return { unlocked: true, lock: lockPublic(), remounted: !!letra };
+}
+
+/**
+ * Unlocks the window after Windows Hello verified the user. The OS is the only judge here: a result
+ * other than "Verified" leaves the lock in place. Hello is not rate-limited by our PIN throttle,
+ * because Windows applies its own retry policy and the prompt cannot be used to guess the PIN.
+ */
+async function unlockAppHello() {
+  const l = activeLock();
+  if (!l.enabled || !lockState.locked) { lockState.locked = false; return { unlocked: true, lock: lockPublic() }; }
+  if (!l.hello) throw new Error('Windows Hello unlock is off. Enter your PIN.');
+  const r = await hello.verificar('Unlock Tele2Drive');
+  if (!r.ok) {
+    registrar('App lock: Windows Hello refused');
+    throw new Error(r.motivo || 'Windows Hello did not confirm your identity. Use your PIN.');
+  }
+  lockAttempts.registerSuccess();
+  return concluirDesbloqueio('App lock: unlocked with Windows Hello');
+}
+function startLockWatcher() {
+  if (lockWatcher) return;
+  lockWatcher = setInterval(async () => {
+    const l = activeLock();
+    if (!l.enabled || lockState.locked) return;
+    try {
+      if (appLock.shouldAutoLock({ enabled: l.enabled, autoLockMinutes: l.autoLockMinutes, idleSeconds: powerMonitor.getSystemIdleTime() })) {
+        await lockApp('idle');
+      }
+    } catch (e) { registrar(`App lock watcher failed: ${e.message}`); }
+  }, 15000);
+  if (lockWatcher.unref) lockWatcher.unref();
+}
+
 let win = null;
 let tray = null;
 let engine = null;
@@ -162,6 +291,16 @@ function createWindow() {
 
 function updateTray() {
   if (!tray) return;
+  if (lockState.locked) {
+    tray.setToolTip('Tele2Drive — locked');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Tele2Drive is locked', enabled: false },
+      { label: 'Enter PIN', click: () => { if (win) { win.show(); win.focus(); } } },
+      { type: 'separator' },
+      { label: 'Quit', click: () => quitApp() },
+    ]));
+    return;
+  }
   const allProfiles = [...accountProfiles.values()];
   const mounted = allProfiles.filter((p) => p.engine.mounter.letter);
   tray.setToolTip(mounted.length ? `Tele2Drive — ${mounted.map((p) => `${p.engine.mounter.letter}: ${accountLabel(p, allProfiles.indexOf(p))}`).join(' · ')}` : 'Tele2Drive');
@@ -203,6 +342,7 @@ function instalarWinfsp(targetEngine = engine) {
 
 async function doMount(letter, targetEngine = engine, targetConfig = targetEngine ? targetEngine.config : config) {
   if (!targetEngine) throw new Error('No Telegram account is selected.');
+  if (lockState.locked) { targetEngine.log('Not mounting the drive while the app is locked.'); return null; }
   if (targetEngine.mounter.letter) return targetEngine.state();
   // Install WinFsp once before the first mount; each account keeps its own preference.
   if (!winfspInstalled() && !targetConfig.winfspPerguntado) {
@@ -295,11 +435,12 @@ function accountSummaries() {
 function accountState(id = activeAccountId) {
   const p = accountProfiles.get(id);
   if (!p) throw new Error('Telegram account not found.');
-  return { ...p.engine.state(), accountId: id, accounts: accountSummaries(), variante: VARIANTE || 'personal', versao: app.getVersion() };
+  return { ...p.engine.state(), accountId: id, accounts: accountSummaries(), variante: VARIANTE || 'personal', versao: app.getVersion(), lock: lockPublic() };
 }
 function sendActiveState() {
   if (!accountProfiles.has(activeAccountId)) return;
-  send('estado', accountState());
+  // Engine state pushes would otherwise carry file names while the app is locked.
+  send('estado', lockState.locked ? lockedSnapshot() : accountState());
   updateTray();
 }
 async function activateAccount(id) {
@@ -422,6 +563,10 @@ app.whenReady().then(async () => {
   engine = primary.engine;
   config = primary.config;
   createWindow();
+  if (activeLock().enabled) await lockApp('startup');
+  startLockWatcher();
+  powerMonitor.on('lock-screen', () => { lockApp('system').catch(() => {}); });
+  powerMonitor.on('suspend', () => { lockApp('system').catch(() => {}); });
   tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.on('click', () => { win.show(); win.focus(); });
   updateTray();
@@ -456,7 +601,18 @@ function traduz(e) {
   return m;
 }
 
-ipcMain.handle('estado', wrap(async () => accountState()));
+// While the app is locked only the lock itself and a redacted state snapshot are reachable: every
+// other renderer call is refused here, not merely hidden in the interface.
+const ALLOWED_WHILE_LOCKED = new Set(['estado', 'lockStatus', 'lockUnlock', 'lockUnlockHello', 'helloInfo', 'lockNow']);
+const invokeHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, listener) => invokeHandle(channel, async (e, ...args) => {
+  if (lockState.locked && !ALLOWED_WHILE_LOCKED.has(channel)) {
+    return { ok: false, error: 'Tele2Drive is locked. Enter your PIN to continue.' };
+  }
+  return listener(e, ...args);
+});
+
+ipcMain.handle('estado', wrap(async () => (lockState.locked ? lockedSnapshot() : accountState())));
 ipcMain.handle('accounts', wrap(() => accountSummaries()));
 ipcMain.handle('selectAccount', wrap((id) => activateAccount(String(id))));
 ipcMain.handle('addAccount', wrap(() => addTelegramAccount()));
@@ -470,7 +626,22 @@ ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
 ipcMain.handle('pauseUploads', wrap(() => engine.pauseUploads()));
 ipcMain.handle('resumeUploads', wrap(() => engine.resumeUploads()));
 ipcMain.handle('cancelUpload', wrap((id) => engine.cancelUpload(id)));
+ipcMain.handle('listFolder', wrap((p) => engine.listFolder(p || '/')));
+ipcMain.handle('previewInfo', wrap((p) => engine.previewInfo(p)));
+ipcMain.handle('previewText', wrap((p) => engine.previewText(p)));
+ipcMain.handle('archiveMembers', wrap((p) => engine.archiveMembers(p)));
 ipcMain.handle('searchFiles', wrap((o) => engine.searchFiles(o)));
+ipcMain.handle('backupInfo', wrap(() => engine.backupInfo()));
+ipcMain.handle('backupSave', wrap((cfg) => engine.salvarBackup(cfg || {})));
+ipcMain.handle('backupNow', wrap(() => engine.executarBackup({ motivo: 'manual' })));
+ipcMain.handle('chooseBackupFolder', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Folder to back up into Tele2Drive', properties: ['openDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+}));
+ipcMain.handle('resolveConflict', wrap((copy, escolha) => engine.resolverConflito(copy, escolha)));
+ipcMain.handle('versions', wrap((p) => engine.versions(p)));
+ipcMain.handle('restoreVersion', wrap((p, at) => engine.restoreVersion(p, at)));
+ipcMain.handle('deleteVersion', wrap((p, at) => engine.deleteVersion(p, at)));
 ipcMain.handle('setFavorite', wrap((p, favorite) => engine.setFavorite(p, favorite)));
 ipcMain.handle('openDriveFile', wrap((p) => shell.openPath(engine.driveFilePath(p))));
 ipcMain.handle('archiveCenter', wrap(() => engine.archiveCenter()));
@@ -558,6 +729,20 @@ ipcMain.handle('importIndexBackup', wrap(async () => {
   return engine.importIndexBackup(data);
 }));
 ipcMain.handle('verifyIntegrity', wrap(() => engine.verifyIntegrity()));
+ipcMain.handle('exportRecoveryKit', wrap(async () => {
+  // Recovery kit = the wrapped master key (already password-protected) plus account-free metadata.
+  // It never contains the master key in clear: restoring it still requires the encryption password.
+  const kit = engine.recoveryKit();
+  if (!kit) return false;
+  const r = await dialog.showSaveDialog(win, { title: 'Save Tele2Drive encryption recovery kit', defaultPath: 'Tele2Drive-recovery-kit.json', filters: [{ name: 'Recovery kit', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return false;
+  const tmp = r.filePath + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(kit, null, 2));
+  fs.renameSync(tmp, r.filePath);
+  engine.log('Encryption recovery kit saved (wrapped key only, password still required).');
+  return true;
+}));
+
 ipcMain.handle('exportDiagnostics', wrap(async () => {
   const r = await dialog.showSaveDialog(win, { title: 'Export Tele2Drive diagnostics', defaultPath: 'Tele2Drive-diagnostics.json', filters: [{ name: 'JSON report', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return false;
@@ -601,6 +786,10 @@ ipcMain.handle('opcoes', wrap(() => ({
   cachePreviasMB: engine._limitePrevias(),
   cacheMaxAgeDays: engine._cacheMaxAgeDays(),
   recycleBinDays: Math.max(1, Math.min(365, Number(config.recycleBinDays) || 30)),
+  dedupe: engine._dedupeAtivo(),
+  versoesMax: engine._versoesMax(),
+  syncRemotoAuto: config.syncRemotoAuto !== false,
+  syncRemotoMin: Math.max(1, Math.min(24 * 60, Number(config.syncRemotoMin) || 5)),
   transferNotifications: config.transferNotifications === true,
   theme: config.theme === 'light' ? 'light' : 'dark',
   language: config.language === 'si' ? 'si' : 'en',
@@ -638,6 +827,10 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
     targetConfig.recycleBinDays = Math.max(1, Math.min(365, Number(o.recycleBinDays) || 30));
     await targetEngine.purgeTrash();
   }
+  if ('syncRemotoAuto' in o) targetConfig.syncRemotoAuto = !!o.syncRemotoAuto;
+  if ('syncRemotoMin' in o) targetConfig.syncRemotoMin = Math.max(1, Math.min(24 * 60, Number(o.syncRemotoMin) || 5));
+  if ('dedupe' in o) targetEngine.setDedupe(o.dedupe);
+  if ('versoesMax' in o) targetEngine.setVersoesMax(o.versoesMax);
   if ('transferNotifications' in o) targetConfig.transferNotifications = !!o.transferNotifications;
   if ('theme' in o) targetConfig.theme = o.theme === 'light' ? 'light' : 'dark';
   if ('language' in o) targetConfig.language = o.language === 'si' ? 'si' : 'en';
@@ -710,4 +903,83 @@ ipcMain.handle('abrirAtualizacao', wrap(async () => {
   if (!trusted) throw new Error('No verified update download is available yet. Check for updates again.');
   await shell.openExternal(url);
   return { downloaded: !!asset, name: asset && asset.name };
+}));
+
+// ---------- Connection route (proxy / MTProto) ----------
+ipcMain.handle('proxyInfo', wrap(() => engine.conexaoInfo()));
+ipcMain.handle('proxySalvar', wrap((settings) => engine.aplicarConexao(settings)));
+ipcMain.handle('proxyTestar', wrap((settings) => engine.testarConexao(settings)));
+ipcMain.handle('proxyLink', wrap((link) => proxyModule.settingsFromLink(link)));
+
+// ---------- App lock ----------
+ipcMain.handle('lockStatus', wrap(() => lockPublic()));
+ipcMain.handle('lockSet', wrap((o) => {
+  const opcoes = o || {};
+  const atual = activeLock();
+  if (atual.enabled && !appLock.verifyPin(atual.record, opcoes.currentPin)) throw new Error('Enter the current PIN to change it.');
+  const pub = appLock.writeLock(lockConfig(), { pin: opcoes.pin, autoLockMinutes: opcoes.autoLockMinutes, unmountWhenLocked: opcoes.unmountWhenLocked });
+  saveLockConfig();
+  lockAttempts.registerSuccess();
+  startLockWatcher();
+  if (engine) engine.log(`App lock on: ${pub.autoLockMinutes ? `locks after ${pub.autoLockMinutes} min idle` : 'no idle auto-lock'}${pub.unmountWhenLocked ? ', drive unmounts while locked' : ''}.`);
+  if (engine) engine._emit();
+  return pub;
+}));
+ipcMain.handle('lockOptions', wrap((o) => {
+  const pub = appLock.updateLockOptions(lockConfig(), o || {});
+  saveLockConfig();
+  if (engine) engine._emit();
+  return pub;
+}));
+ipcMain.handle('lockDisable', wrap((pin) => {
+  const atual = activeLock();
+  if (atual.enabled && !appLock.verifyPin(atual.record, pin)) throw new Error('Wrong PIN.');
+  const pub = appLock.clearLock(lockConfig());
+  saveLockConfig();
+  lockAttempts.registerSuccess();
+  if (engine) { engine.log('App lock off.'); engine._emit(); }
+  return pub;
+}));
+ipcMain.handle('lockNow', wrap(async () => {
+  if (!activeLock().enabled) throw new Error('Turn on the app lock first.');
+  await lockApp('manual');
+  return lockPublic();
+}));
+// ---------- Android contract (docs/ANDROID-API.md) ----------
+ipcMain.handle('androidContract', wrap(() => ({ resumo: androidContrato.resumo(), contrato: androidContrato.descrever() })));
+ipcMain.handle('salvarContratoAndroid', wrap(async () => {
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Save the Android API contract', defaultPath: 'tele2drive-android-contract.json',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (r.canceled || !r.filePath) return null;
+  await fs.promises.writeFile(r.filePath, JSON.stringify(androidContrato.descrever(), null, 2), 'utf8');
+  return r.filePath;
+}));
+ipcMain.handle('validarIndice', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Check an index snapshot', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const bruto = await fs.promises.readFile(r.filePaths[0], 'utf8');
+  let dados;
+  try { dados = JSON.parse(bruto); } catch { throw new Error('That file is not valid JSON.'); }
+  return { arquivo: r.filePaths[0], ...androidContrato.validar(dados) };
+}));
+ipcMain.handle('lockUnlock', wrap((pin) => unlockApp(pin)));
+ipcMain.handle('lockUnlockHello', wrap(() => unlockAppHello()));
+ipcMain.handle('helloInfo', wrap(async (forcar) => {
+  helloEstado = await hello.disponibilidade({ forcar: forcar === true });
+  return { ...helloEstado, ativo: activeLock().hello };
+}));
+ipcMain.handle('helloAtivar', wrap(async (pin, ativo) => {
+  const l = activeLock();
+  if (!l.enabled) throw new Error('Turn on the app lock before using Windows Hello.');
+  if (ativo === true) {
+    if (!appLock.verifyPin(l.record, pin)) throw new Error('Enter your PIN to turn on Windows Hello unlock.');
+    helloEstado = await hello.disponibilidade({ forcar: true });
+    if (!helloEstado.disponivel) throw new Error(helloEstado.motivo || 'Windows Hello is not available on this PC.');
+  }
+  const pub = appLock.setHello(lockConfig(), ativo === true);
+  saveLockConfig();
+  if (engine) { engine.log(pub.hello ? 'Windows Hello unlock on.' : 'Windows Hello unlock off.'); engine._emit(); }
+  return { ...pub, helloDisponivel: !!(helloEstado && helloEstado.disponivel), helloMotivo: helloEstado ? helloEstado.motivo : null };
 }));

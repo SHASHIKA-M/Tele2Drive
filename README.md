@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.15.0%20beta-2AABEE?style=for-the-badge" alt="Version 0.15.0 beta">
+  <img src="https://img.shields.io/badge/version-1.0.0%20RC-2AABEE?style=for-the-badge" alt="Version 1.0.0 release candidate">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2B2B2B?style=for-the-badge&logo=windows" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/UI-English%20%7C%20Sinhala-3DFF9A?style=for-the-badge" alt="English and Sinhala UI options">
 </p>
@@ -53,6 +53,8 @@ Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows
 ## Features
 
 - **Easy sign-in:** QR code (default) or phone number, with two-step verification support.
+- **Connection route / proxy:** if your network blocks Telegram, route the app through an **MTProto** proxy or a **SOCKS5** proxy — before signing in as well as from Options. Paste a `tg://proxy`, `t.me/proxy`, `tg://socks` or `socks5://` link and the fields are filled in; **Test** checks the route first (a plain reachability probe, plus a real Telegram handshake when this copy has an app key) and refuses to save a route that cannot be reached. The proxy secret and password are encrypted with Windows DPAPI like the login session. HTTP proxies are not supported by the Telegram transport and are refused with a clear message; Fake-TLS (`ee…`) MTProto secrets are accepted but such servers usually reject the connection because this build has no TLS wrapper.
+- **App lock:** protect the window with a 4–6 digit PIN. Lock it yourself or let it lock after 1–30 minutes of inactivity (it never cuts a running upload short, and locks when you lock or suspend Windows). While it is locked the app refuses every other action, returns no account/file details to the window, hides drive letters and account names in the tray, and can unmount the drive so Windows Explorer cannot read it either. Wrong PINs are throttled with a growing wait. This is not disk encryption: a forgotten PIN is removed by deleting the `lock` entry from `config.json` in the data folder.
 - **Saved login:** signs in by itself on start and after a reboot; without internet it keeps retrying instead of losing the session.
 - **Drive in File Explorer:** drive letter of your choice, mounted automatically.
 - **Multiple Telegram accounts:** connect several accounts, each with its own login, private channel, index, cache and drive letter. Saved accounts reconnect at startup and auto-mount unless disabled in that account's settings. Unfinished account setup is removed when you switch away, quit, restart, or leave it idle for 15 minutes.
@@ -64,13 +66,18 @@ Requirements: Windows 10 or 11 (64-bit) and a Telegram account. If Windows shows
 - **Import what is already in Telegram:** pull files from Saved Messages, groups and channels, organised into Photos, Videos, Music, Documents, Programs, Archives and Other, using no extra space.
 - **Folders = private channels:** each folder created on the drive becomes a private channel, and each private channel created on your phone becomes a folder. Works both ways, renaming included.
 - **Several computers:** sign in with the same account on another PC and the drive looks the same; changes are merged instead of one PC overwriting the other.
+- **CI:** `.github/workflows/windows-ci.yml` runs the static wiring check, the full test suite on Windows (where the two Windows-only suites really execute), and builds the NSIS installer plus the portable app with checksums.
+- **Documented Android contract:** `docs/ANDROID-API.md` (and the machine-readable copy in `src/contrato-android.js`) describes the index snapshot, part layout, encryption envelope, dedupe rule and conflict names a future phone client must implement — plus a validator, available in the Recovery tab, that checks any index snapshot against it.
+- **App lock, with Windows Hello:** lock the window with a PIN (4–6 digits, scrypt hash, constant-time check, throttle on wrong attempts) and, if your PC has it, unlock with fingerprint, face or Windows PIN. Hello is only an extra way in — the Tele2Drive PIN always keeps working, and turning Hello on requires the PIN.
+- **Built-in previews:** the Drive tab lists your folders (with a breadcrumb) and opens a file in a preview pane — images, video and audio play with seeking, PDFs render in place, and Markdown, text, CSV, logs and source code are shown as text with escaping. Preview links are signed for one file and expire in 10 minutes; nothing is uploaded or converted, and Office documents, archives and executables offer to open in the app that owns them.
+- **Archive browsing:** look inside ZIP, RAR and 7z sets before extracting — member names, sizes and packed sizes, with encrypted or missing-volume warnings.
 - **Fast icons and thumbnails:** a load cache (size of your choice, from off up to 10 GB) plus background pre-loading of thumbnails for photos, videos, PDFs, documents and program icons. Cached previews can also be removed automatically after a chosen age.
 - **Upload controls:** pause/resume uploads or cancel an active transfer. At most two uploads run at once; extra copies wait in a visible queue. Telegram part errors use bounded retries. An optional desktop notice reports upload success or failure.
 - **Integrity checks:** new drive uploads get a SHA-256 checksum in the index. You can verify those files against Telegram; older imported files without a checksum are reported as unverifiable. Verification reads the complete file and uses bandwidth; it reports missing or changed data but cannot recreate a damaged file without a separate local copy.
 - **Index recovery:** export/import a local JSON index backup. Import merges it with the current index instead of replacing it; the file contents remain in Telegram. The backup contains private file/folder names and Telegram references, so store it somewhere safe.
 - **Sync conflicts:** if two PCs independently change the same file, both versions are kept; one is named with a stable “sync conflict” suffix instead of silently discarding the other.
 - **Performance diagnostics:** the Recovery view reports measured remote-read/upload rates and bytes, RAM/disk preview-cache use and hit ratio, active/queued requests, read/upload failures, FloodWait state, mount-process status, top paths by read bytes, plus media-file HTTP range request bytes, cache-lookup ratio, and request-to-first-byte latency. These are WebDAV/request metrics, not playback sessions, WinFsp handles, player buffering, or rendered seek latency; exported diagnostics omit per-file paths and credentials.
-- **Search and favorites:** search the drive index, mark files as favorites and open a result from the app.
+- **Fuzzy search and favorites:** typo-tolerant search of the drive index (`documnt` finds `final_document_v2.pdf`), ranked with the best match first, filtered by kind, size and date, plus inline filters such as `ext:pdf`, `type:folder`, `size>5mb` and `after:2024-01-01`. Mark files as favorites and open a result from the app. Search reads the local index only.
 - **Recycle Bin:** deleted drive entries can be restored for 7 days to 1 year (30 days by default); permanently deleting an entry removes orphaned Telegram messages only when nothing else uses them; linked private-folder channels are preserved.
 - **Sync filters:** import selected categories and skip files above a chosen size.
 - **Storage overview:** see file/folder totals, largest files and recent changes.
@@ -209,6 +216,7 @@ Build notes, the differences against upstream and the known limitations are in [
 | `src/mount.js` | mounting with rclone + WinFsp (or `net use`) |
 | `src/sync.js`, `src/pastas.js` | conversation sync and folders = private channels |
 | `src/previas.js`, `src/miniaturas.js` | load cache and icon/thumbnail pre-loader |
+| `src/previas-conteudo.js` | preview classification, bounded text reads, escaping highlighter and Markdown renderer |
 | `src/cifra.js` | optional file encryption (password key vault, AES-256) |
 | `src/chave-api.js` | reads/writes the embedded Telegram app key |
 | `test/` | automated tests (`npm test`), including generated archive-security fixtures, WebDAV range/metadata fixtures and optional installed-extractor integration |

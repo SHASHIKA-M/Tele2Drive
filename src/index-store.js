@@ -150,7 +150,9 @@ class IndexStore {
     const old = this.get(n);
     if (old && old.type === 'dir') throw Object.assign(new Error('It is a folder'), { code: 'EISDIR' });
     const now = Date.now();
-    const node = { path: old ? old.path : n, type: 'file', size, parts, mtime: mtime || now, ctime: old ? old.ctime : now };
+    // Own copy of the part list: a node never shares part objects with another node (deduplicated files
+    // point at the same messages but must stay independent) nor with the caller.
+    const node = { path: old ? old.path : n, type: 'file', size, parts: (Array.isArray(parts) ? parts : []).map((x) => ({ ...x })), mtime: mtime || now, ctime: old ? old.ctime : now };
     if (typeof sha256 === 'string' && /^[a-f0-9]{64}$/i.test(sha256)) node.sha256 = sha256.toLowerCase();
     if (old) this.nodes.set(keyOf(n), node); else this._insert(node);
     this._clearTomb(keyOf(n));
@@ -255,6 +257,13 @@ class IndexStore {
     for (const n of this.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
     // Recycle-bin entries still own their Telegram messages until restored or permanently deleted.
     for (const item of this.meta.recycleBin || []) for (const n of item.nodes || []) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
+    // Previous versions of a file keep their messages alive until the version is dropped or pruned.
+    if (this.meta.versoes && typeof this.meta.versoes === 'object') {
+      for (const lista of Object.values(this.meta.versoes)) {
+        if (!Array.isArray(lista)) continue;
+        for (const v of lista) for (const pt of (v && v.parts) || []) s.add(tagParte(pt));
+      }
+    }
     return s;
   }
 

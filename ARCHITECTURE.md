@@ -41,6 +41,58 @@ The account resource policy reacts to measured main-process CPU/RSS and OS free 
 
 Queues remain bounded: Telegram remote reads 64, WebDAV uploads 64 waiting / two active normally (one under pressure), and preview prefetch 600 pending / three workers. The existing 32 MiB/account RAM LRU is adaptively lowered under load, and disk preview cache still obeys its user-selected capacity/age policy. Bandwidth charts are measured over a rolling ten-second sample and retained for ten minutes; no link capacity is known, so utilization percentage is not inferred. There is no global cross-account bandwidth cap, download rate limiter, per-RPC latency attribution, WinFsp handle telemetry, or background-child CPU attribution. Profiles are per account, not a globally fair scheduler. Custom uses existing per-account upload-rate/cache controls; it is not a global bandwidth mode.
 
+## Connection route (proxy) and app lock
+
+`src/proxy.js` normalizes, validates and describes the Telegram transport route. GramJS carries the route on the client (`client.proxy`), so a change builds a new client: when no drive is mounted the engine reconnects immediately, and while a drive is mounted the saved route is used the next time it connects (the local WebDAV server keeps the client it was created with). Secrets never reach the renderer: `proxySecret`/`proxyPassword` are stored under their own config keys and encrypted by the main process like the session string, and `publicSettings()` returns only `hasSecret`/`hasPassword` flags. MTProxy secrets are accepted as 32 hex characters, `dd`-padded or `ee`+domain; the Fake-TLS (`ee`) form is reduced to its padded secret because this build has no TLS wrapper, so a Fake-TLS-only server will refuse the connection. HTTP CONNECT proxies are rejected explicitly instead of being accepted and ignored. A route can be verified before saving: a TCP reachability probe always runs, and a real `auth.exportLoginToken` handshake through the route runs when the copy has an app key.
+
+`src/app-lock.js` implements the optional PIN. Only a random salt and a scrypt hash are stored (`config.lock`), verification uses a constant-time compare, and wrong attempts are throttled in memory, so restarting the app does not clear a lockout. While locked, the main process refuses every renderer channel except the lock itself and returns a redacted state snapshot; the tray menu hides account names and drive letters. The idle watcher uses `powerMonitor.getSystemIdleTime()` and never locks during an active transfer; `lock-screen`/`suspend` lock immediately. Optionally the drive is unmounted while locked (and remounted on unlock), which is what keeps Windows Explorer from reading files. This is a window-level lock, not disk encryption, and a forgotten PIN is removed by deleting the `lock` entry from `config.json` in the data folder.
+
+## Search ranking
+
+`src/busca.js` scores index nodes instead of filtering them with a substring test: exact, whole-token, prefix and substring matches rank above a trigram (Dice) similarity fallback that catches typos, and a folder-name match is scored strictly so unrelated files are not pulled in. Every query token must match something. Inline filters (`ext:pdf`, `type:folder`, `size>5mb`, `after:2024-01-01`) and the Drive-tab dropdowns (kind/size/date) are applied first, then results are ranked, capped at 200 and returned with the total count. Search reads the local index only; it never contacts Telegram.
+
+## Authenticated encryption, deduplication and versions
+
+Encrypted uploads are AES-256-CTR on the wire (random access is what makes video seeking and thumbnails possible) plus an HMAC-SHA256 of the ciphertext, taken with a subkey derived through HKDF-SHA256 from the master key. The tag lives in the index (`part.mac`) and is verified by the integrity check in the same pass that re-reads the plaintext for SHA-256, so a tampered file is reported as an authentication mismatch instead of being served. Files uploaded before 0.17.0 have no tag and are reported as "without a MAC" rather than as verified. The key fingerprint shown in Options comes from the wrapped key and is stable across computers; the recovery kit stores that wrapped key only.
+
+`src/dedupe.js` turns the SHA-256 the index already keeps into storage deduplication: when an upload matches an existing file by size, hash and part layout, the new path points at the messages that already exist and the fresh copy is deleted. Every node owns its own part list, so deleting one copy cannot break another. `src/versoes.js` keeps previous contents as references (default five per file, oldest pruned first, with an 8 GB account budget and a 5,000-path cap); version parts are protected from the orphan cleaner through `IndexStore.usedTags()`, and restoring swaps content while keeping the replaced content as a version.
+
+## Backup, watcher and resumable uploads
+
+`src/backup.js` is pure planning: a folder walk, a manifest of `{size, mtime, sha256}` and a plan of additions, changes and removals. `src/vigia.js` watches the folder and coalesces raw events into one run. `src/envio-local.js` uploads one local file through the same Telegram path as the drive, but hashes first — so identical content is not uploaded at all — and keeps a checkpoint (`src/checkpoints.js`, file id plus accepted parts) so an interrupted transfer continues from where it stopped. Checkpoints are only reused when the source still matches in size and hash. `src/sync-remoto.js` decides when another computer's index should be pulled and settles conflicts with three explicit choices.
+
+## Previews and the in-app browser
+
+`src/previas-conteudo.js` is pure: it classifies a path (`imagem`, `video`, `audio`, `pdf`, `texto`, `codigo`, `markdown`,
+`arquivo`), sniffs binary content, decodes at most 512 KB of text through a caller-supplied range reader, and renders text
+with a deliberately small highlighter and Markdown subset renderer that escape the file first. The engine exposes
+`listFolder()` (one index level plus breadcrumb), `previewInfo()` (metadata and, for media, a URL), `previewText()` and
+`archiveMembers()` (a read-only 7-Zip/WinRAR listing via `archives.listMembers()`).
+
+Media URLs are the one place a page element has to fetch bytes by itself, and elements cannot send headers. Instead of
+handing the window the WebDAV token, `DriveServer` keeps a per-process random secret and signs `expiry\npath` with
+HMAC-SHA256; `previewUrl()` returns `http://127.0.0.1:<port>/<path>?pt=<exp>.<sig>` with a 10-minute expiry, and the
+request handler accepts `pt` only for `GET`/`HEAD` and only when the signature matches that exact path with
+`crypto.timingSafeEqual`. The path cannot be swapped for another file, the expiry cannot be extended, and the link dies
+with the process. The renderer CSP allows `127.0.0.1` for `img-src`, `media-src`, `frame-src` and `connect-src` and
+nothing else beyond `'self'`/`data:`.
+
+## Windows Hello unlock
+
+The app lock owns the state machine: `lockState.locked` flips only through `lockApp()` and back only through
+`unlockApp(pin)` or `unlockAppHello()`, and both share `concluirDesbloqueio()` so the remount, tray, state push and
+logging cannot drift apart. `unlockAppHello()` refuses when Hello is off (`config.lock.hello`) and treats anything but
+the OS verdict "Verified" as a failure — the process never decides success from its own guess. The PIN record is never
+removed when Hello is turned on, and turning Hello on requires the current PIN.
+
+`src/hello.js` is the only place that talks to Windows: it builds a PowerShell script for
+`Windows.Security.Credentials.UI.UserConsentVerifier`, ships it as an EncodedCommand (base64 UTF-16LE, so no shell
+quoting), runs it with `windowsHide` and a timeout, and parses one tagged line (`T2D:AVAILABILITY=…` /
+`T2D:RESULT=…`). Availability results (`DeviceNotPresent`, `NotConfiguredForUser`, `DisabledByPolicy`, `DeviceBusy`) and
+verification results (`Canceled`, `RetriesExhausted`, …) are mapped to sentences the user can act on. The probe is
+cached for 60 s, de-duplicated across concurrent callers, and never throws; on non-Windows platforms no process is
+spawned at all.
+
 ## Security boundaries
 
 The renderer receives only fixed IPC methods through `preload.js`. It cannot supply an executable path or raw command line. The main process chooses a destination using Electron's native directory dialog; the engine confirms the target is a directory and the archive path is still indexed. Child processes are launched with argument arrays and `shell: false` (the default). Archive catalog names are rendered with `textContent`.

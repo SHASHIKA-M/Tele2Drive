@@ -5,7 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { IndexStore, keyOf, norm } = require('./index-store');
 const recycleBin = require('./recycle-bin');
-const { TelegramStorage } = require('./telegram');
+const { TelegramStorage, validarChave } = require('./telegram');
 const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
@@ -13,11 +13,22 @@ const QRCode = require('qrcode');
 const { importarConversas, importarCanalPrincipal, mesclarIndices, migrarCategorias, reconciliarMensagensPrincipal } = require('./sync');
 const { Pastas } = require('./pastas');
 const { Miniaturas } = require('./miniaturas');
-const { catalog: archiveCatalog, ExtractionJobs, findExtractor } = require('./archives');
+const archivesMod = require('./archives');
+const { catalog: archiveCatalog, ExtractionJobs, findExtractor } = archivesMod;
 const cifra = require('./cifra');
 const { OperationJournal } = require('./operation-journal');
 const { reconnectDelayMs, isPermanentReconnectError } = require('./recovery-policy');
 const { getPerformanceMonitor } = require('./performance-monitor');
+const proxyModule = require('./proxy');
+const busca = require('./busca');
+const dedupe = require('./dedupe');
+const versoes = require('./versoes');
+const backupMod = require('./backup');
+const { Vigia } = require('./vigia');
+const { Checkpoints } = require('./checkpoints');
+const { enviarArquivoLocal } = require('./envio-local');
+const syncRemoto = require('./sync-remoto');
+const previaConteudo = require('./previas-conteudo');
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -67,6 +78,11 @@ class Engine {
     this.tg = null;
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.operationJournal = new OperationJournal(path.join(dataDir, 'operations-journal.json'));
+    this.checkpoints = new Checkpoints(path.join(dataDir, 'checkpoints.json'));
+    this.backupRodando = false;
+    this.backupErro = null;
+    this._backupTimer = null;
+    this.vigia = new Vigia({ fsWatch: process.platform === 'win32' ? require('fs').watch : null, log: this.log, aoMudar: () => this._agendarBackupDeVigia() });
     this._health = { lastTelegramSuccessAt: null, lastTelegramErrorAt: null, lastTelegramError: null, reconnectAttempts: 0 };
     this.performanceMonitor = getPerformanceMonitor();
     this._performanceHistory = [];
@@ -97,6 +113,10 @@ class Engine {
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
   _limiteUploadKBps() { const kbps = Number(this.config.uploadLimitKBps); return Number.isFinite(kbps) ? Math.max(0, Math.min(10240, kbps)) : 0; }
   _cacheMaxAgeDays() { const days = Number(this.config.cacheMaxAgeDays); return Number.isFinite(days) ? Math.max(0, Math.min(365, days)) : 0; }
+  /** Duplicate detection is on unless the user turned it off in Options. */
+  _dedupeAtivo() { return this.config.dedupe !== false; }
+  /** How many previous versions of each file to keep (0 = off). */
+  _versoesMax() { const n = Number(this.config.versoesMax); return Number.isFinite(n) ? Math.max(0, Math.min(20, Math.floor(n))) : versoes.MAX_POR_ARQUIVO; }
 
   async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
 
@@ -201,6 +221,7 @@ class Engine {
     };
     return {
       status: this.status,
+      connection: this.conexaoInfo(),
       theme: this.config.theme === 'light' ? 'light' : 'dark',
       language: this.config.language === 'si' ? 'si' : 'en',
       glass: ['low', 'balanced', 'high', 'off'].includes(this.config.glass) ? this.config.glass : 'balanced',
@@ -220,6 +241,9 @@ class Engine {
       cachePreviasMB: this._limitePrevias(),
       cacheMaxAgeDays: this._cacheMaxAgeDays(),
       resourceProfile: this._resourceProfile(),
+      dedupe: { ativo: this._dedupeAtivo(), ...dedupe.resumo(this.index) },
+      backup: this.backupInfo(),
+      versoes: { max: this._versoesMax(), ...versoes.resumo(this.index) },
       cifra: this._cifraInfo(),
       freeLetters: this._letters || [],
       winfsp: winfspInstalled(),
@@ -270,10 +294,87 @@ class Engine {
     const k = this._api();
     if (!k) throw new Error('App key not configured.');
     const lim = this._limitePrevias();
-    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null, uploadLimitKBps: this._limiteUploadKBps(), cacheMaxAgeDays: this._cacheMaxAgeDays() });
+    this.tg = new TelegramStorage({ apiId: k.apiId, apiHash: k.apiHash, session: session === undefined ? this.config.session : session, log: this.log, cacheDir: lim > 0 ? path.join(this._pastaCache(), 'previas') : null, uploadLimitKBps: this._limiteUploadKBps(), cacheMaxAgeDays: this._cacheMaxAgeDays(), proxy: proxyModule.fromConfig(this.config) });
     if (this.tg.previas) this.tg.previas.limite = lim * 1024 * 1024;
     this._carregarChave();
     this._applyResourcePolicy();
+  }
+
+  // ---------- Connection route (proxy) ----------
+  /** Renderer-safe view of the saved route. Never carries the secret or the proxy password. */
+  conexaoInfo() {
+    const info = proxyModule.publicSettings(this.config);
+    return {
+      ...info,
+      active: !!(this.tg && this.tg.client && this.tg.client.connected),
+      inUse: (this.tg && this.tg.proxyLabel) || null,
+    };
+  }
+
+  /**
+   * Saves a new connection route and reconnects through it when nothing depends on the current
+   * Telegram client. A mounted drive keeps its current route until it is mounted again, because the
+   * local WebDAV server holds the client it was created with.
+   */
+  async aplicarConexao(settings) {
+    const s = proxyModule.toConfig(this.config, this._comSegredosSalvos(settings));
+    this.saveConfig(this.config);
+    const label = proxyModule.describe(s);
+    this.log(`Connection route set to ${label}.`);
+    let applied = 'next-sign-in';
+    if (this.config.session) {
+      if (this.mounter.letter) applied = 'next-connect';
+      else if (this.status === 'conectado' || this.status === 'reconectando') { this._reiniciarRota(); applied = 'now'; }
+    } else if (this.status === 'aguardando-qr') {
+      // A QR code already on screen was produced through the old route: start it again so the new
+      // route is what the phone actually talks to.
+      this.cancelQr();
+      this.startQr().catch((e) => this.log('Could not restart the QR code on the new route:', e.message));
+      applied = 'restarted-qr';
+    } else if (this.status === 'aguardando-codigo' || this.status === 'aguardando-senha') {
+      applied = 'after-sign-in';
+    }
+    this._emit();
+    return { applied, label, connection: this.conexaoInfo() };
+  }
+
+  /**
+   * The form never echoes a saved secret back to the window, so an empty secret/password field means
+   * "keep the one already stored" while the route type and host stay the same.
+   */
+  _comSegredosSalvos(settings) {
+    const entrada = settings && typeof settings === 'object' ? { ...settings } : {};
+    const atual = proxyModule.fromConfig(this.config);
+    if (entrada.type === 'mtproxy' && !String(entrada.secret || '').trim() && atual.secret) entrada.secret = atual.secret;
+    if (entrada.type === 'socks5' && !entrada.password && atual.password && String(entrada.username || '') === atual.username) entrada.password = atual.password;
+    return entrada;
+  }
+
+  _reiniciarRota() {
+    if (this.status === 'reconectando') this.pararReconexao();
+    if (this.tg) this.tg.disconnect().catch(() => {});
+    this.status = 'reconectando';
+    this.log('Reconnecting through the new connection route...');
+    this._emit();
+    this.resume().catch((e) => this.log('Reconnect through the new route failed:', e.message));
+  }
+
+  /**
+   * Verifies a candidate route before it is saved: TCP reachability first, then a real Telegram
+   * handshake when this copy has an app key. It never changes the saved route.
+   */
+  async testarConexao(settings) {
+    const s = proxyModule.normalizeSettings(this._comSegredosSalvos(settings));
+    const tcp = await proxyModule.probeRoute(s);
+    if (!tcp.ok) return { ...tcp, ok: false, telegram: null };
+    const k = this._api();
+    if (!k) return { ...tcp, telegram: null, message: `${tcp.message} Telegram itself was not contacted because this copy has no app key.` };
+    try {
+      await validarChave(k.apiId, k.apiHash, s);
+      return { ...tcp, ok: true, telegram: true, message: `${tcp.message} Telegram answered through this route.` };
+    } catch (e) {
+      return { ...tcp, ok: false, telegram: false, message: `${tcp.message} But Telegram could not be reached through it: ${e.message}` };
+    }
   }
 
   // ---------- Criptografia opcional dos arquivos ----------
@@ -291,7 +392,7 @@ class Engine {
   _cifraInfo() {
     const cofre = this.index.meta.cifra;
     const temChave = !!(this.tg && this.tg.chave);
-    return { ligado: !!this.config.cifrar && temChave, existe: !!cofre, desbloqueada: temChave, precisaSenha: !!cofre && !temChave };
+    return { ligado: !!this.config.cifrar && temChave, existe: !!cofre, desbloqueada: temChave, precisaSenha: !!cofre && !temChave, id: (cofre && cofre.id) || null };
   }
 
   _guardarChave(k) {
@@ -349,6 +450,25 @@ class Engine {
     this.log('Encryption password changed.');
     this._emit();
     return this._cifraInfo();
+  }
+
+  /**
+   * Kit de recuperação: o cofre (chave-mestra embrulhada com a senha) num arquivo local.
+   * Serve para quando o índice do canal se perde mas a senha continua com a pessoa.
+   * Nunca contém a chave em claro — restaurar ainda exige a senha.
+   */
+  recoveryKit() {
+    const cofre = this.index.meta.cifra;
+    if (!cofre) return null;
+    return {
+      app: 'Tele2Drive',
+      kind: 'encryption-recovery-kit',
+      version: 1,
+      keyId: cofre.id || null,
+      wrappedKey: cofre,
+      createdAt: new Date().toISOString(),
+      note: 'This file holds the encryption key wrapped with your password. It is useless without the password. Keep both, in different places.',
+    };
   }
 
   /** Chave própria (avançado) tem prioridade; senão usa a embutida no app. */
@@ -612,6 +732,8 @@ class Engine {
       proxima: this._proximaSync(),
       filter: this.config.syncFilter || { categories: ['Photos', 'Videos', 'Music', 'Documents', 'Programs', 'Archives', 'Other'], maxSizeMB: 0 },
       pastas: this.pastas.lista(),
+      conflitos: syncRemoto.conflitos(this.index),
+      remoto: { auto: this.config.syncRemotoAuto !== false, intervaloMin: Math.max(1, Math.min(24 * 60, Number(this.config.syncRemotoMin) || 5)), ...syncRemoto.resumo(this.index) },
     };
   }
 
@@ -701,6 +823,15 @@ class Engine {
     this._pararTimers();
     this._parando = false;
     this._tBusca = setInterval(() => { if (!this._sync) this.buscarMudancas().catch((e) => this.log('Change check failed:', e.message)); }, 60 * 1000);
+    // Multi-device: pull another computer's index on its own schedule, not only when asked.
+    this._tRemoto = setInterval(() => {
+      const ativo = this.config.syncRemotoAuto !== false;
+      if (!ativo || this._sync || !this.tg || !this.tg.peer) return;
+      const intervalo = Math.max(1, Math.min(24 * 60, Number(this.config.syncRemotoMin) || 5)) * 60 * 1000;
+      if (this._ultimaBusca && Date.now() - this._ultimaBusca < intervalo) return;
+      this.buscarMudancas().catch((e) => this.log('Remote index check failed:', e.message));
+    }, 60 * 1000);
+    if (this._tRemoto.unref) this._tRemoto.unref();
     // sincronização automática: a cada X minutos ou todo dia num horário (Sincronizar > agenda)
     this._inicioTimers = Date.now();
     const auto = () => {
@@ -714,6 +845,7 @@ class Engine {
     const pastas = () => { if (!this._sync) this.cicloPastas(false).catch((e) => this.log('Folders:', e.errorMessage || e.message)); };
     this._tPastas = setInterval(pastas, 2 * 60 * 1000);
     this._tPastas1 = setTimeout(pastas, 10 * 1000);
+    this._ligarBackup();
   }
 
   /** Pastas = canais: cria canais de pastas novas, detecta canais novos, traz o que chegou nos canais. */
@@ -758,7 +890,9 @@ class Engine {
 
   _pararTimers() {
     this._parando = true;
-    clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
+    clearInterval(this._tBusca); clearInterval(this._tRemoto); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
+    if (this._backupTimer) { clearInterval(this._backupTimer); this._backupTimer = null; }
+    if (this.vigia) this.vigia.parar();
   }
 
   async _startServer() {
@@ -767,7 +901,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, uploadStarted: (info) => this.operationJournal.beginUpload(info), transferencia: (info) => { this.operationJournal.finish(info.id, !!info.success, { cancelled: !!info.cancelled }); this.onTransfer(info); }, aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, dedupeHit: (info) => { if (!this._dedupeAtivo()) return null; const hit = dedupe.procurarDuplicado(this.index, info); if (!hit) return null; const partes = dedupe.partesCompartilhadas(hit); return partes ? { path: hit.path, parts: partes } : null; }, guardarVersao: (node) => { const max = this._versoesMax(); if (max <= 0) return null; return versoes.guardar(this.index, node.path, node, { max }); }, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, uploadStarted: (info) => this.operationJournal.beginUpload(info), transferencia: (info) => { this.operationJournal.finish(info.id, !!info.success, { cancelled: !!info.cancelled }); this.onTransfer(info); }, aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
 
     });
     await this.server.listen(0);
@@ -837,7 +971,8 @@ class Engine {
     const transfers = this.server ? [...this.server.active.values()] : [];
     return {
       version: require('../package.json').version,
-      connection: this.status,
+      connectionState: this.status,
+      connectionRoute: proxyModule.describe(proxyModule.fromConfig(this.config)),
       hasSavedSession: !!this.config.session,
       apiKeySource: this.apiKeySource().source,
       mounted: this.mounter.letter ? `${this.mounter.letter}: (${this.mounter.mode})` : 'No',
@@ -881,7 +1016,7 @@ class Engine {
     if (this._integrityBusy) throw new Error('An integrity check is already running.');
     this._integrityBusy = true;
     const files = [...this.index.nodes.values()].filter((n) => n.type === 'file');
-    const report = { startedAt: Date.now(), total: files.length, checked: 0, verified: 0, legacy: 0, missing: 0, mismatched: 0, errors: 0, issues: [], currentPath: '' };
+    const report = { startedAt: Date.now(), total: files.length, checked: 0, verified: 0, legacy: 0, missing: 0, mismatched: 0, errors: 0, authenticated: 0, unauthenticated: 0, tampered: 0, issues: [], currentPath: '' };
     this._integrityCheck = report;
     this._emit();
     try {
@@ -890,12 +1025,23 @@ class Engine {
         if (!/^[a-f0-9]{64}$/i.test(node.sha256 || '')) { report.legacy++; report.checked++; this._emit(); continue; }
         const hash = crypto.createHash('sha256');
         let size = 0;
+        let tampered = false, semMac = false;
         try {
           for (const part of node.parts || []) {
             if (!Number.isFinite(part.size) || part.size < 0) throw new Error('Invalid part size in index.');
-            for await (const chunk of this.tg.readRange(part, 0, part.size - 1)) { hash.update(chunk); size += chunk.length; }
+            // Cifrado: autentica o texto cifrado (encrypt-then-MAC) na mesma passagem que confere o SHA-256
+            // do texto claro, sem baixar o arquivo duas vezes.
+            const mac = part.cx && part.mac && this.tg.chave ? cifra.criarMac(this.tg.chave) : null;
+            if (part.cx && !part.mac) semMac = true;
+            const onRawChunk = mac ? (raw) => mac.update(raw) : undefined;
+            for await (const chunk of this.tg.readRange(part, 0, part.size - 1, { onRawChunk })) { hash.update(chunk); size += chunk.length; }
+            if (mac && !cifra.macConfere(part.mac, mac.tag())) tampered = true;
           }
+          if (tampered) { report.tampered++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'authentication mismatch' }); }
+          if (semMac) report.unauthenticated++;
+          else if (!tampered) report.authenticated++;
           if (size !== Number(node.size)) { report.mismatched++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'size mismatch' }); }
+          else if (tampered) { /* já contabilizado acima */ }
           else if (hash.digest('hex') !== node.sha256.toLowerCase()) { report.mismatched++; if (report.issues.length < 1000) report.issues.push({ path: node.path, status: 'checksum mismatch' }); }
           else report.verified++;
         } catch (e) {
@@ -906,13 +1052,235 @@ class Engine {
         this._emit();
       }
       report.finishedAt = Date.now();
-      this.log(`Integrity check complete: ${report.verified} verified, ${report.legacy} legacy/unverifiable, ${report.missing} missing, ${report.mismatched} mismatch, ${report.errors} error(s).`);
+      this.log(`Integrity check complete: ${report.verified} verified, ${report.authenticated} authenticated, ${report.unauthenticated} without a MAC, ${report.tampered} tampered, ${report.legacy} legacy/unverifiable, ${report.missing} missing, ${report.mismatched} mismatch, ${report.errors} error(s).`);
       return { ...report };
     } finally {
       this._integrityBusy = false;
       report.currentPath = '';
       this._emit();
     }
+  }
+
+  // ---------- folder backup + watcher (phase 4) ----------
+  /** Normalised backup settings; the manifest lives in the index so another computer can restore too. */
+  _backupConfig() {
+    const b = this.config.backup && typeof this.config.backup === 'object' ? this.config.backup : {};
+    const origem = typeof b.origem === 'string' ? b.origem : '';
+    let destino = typeof b.destino === 'string' && b.destino.trim() ? norm(b.destino) : '';
+    if (!destino) destino = origem ? `/Backup/${path.basename(origem)}` : '/Backup';
+    return {
+      ativo: !!b.ativo && !!origem,
+      origem,
+      destino,
+      apagarRemovidos: b.apagarRemovidos === true,
+      intervaloMin: Math.max(0, Math.min(24 * 60, Number(b.intervaloMin) || 0)),
+      vigiar: b.vigiar !== false,
+      ultimo: b.ultimo || null,
+    };
+  }
+
+  backupInfo() {
+    const cfg = this._backupConfig();
+    const manifesto = this.index.meta.backup && this.index.meta.backup.manifesto ? this.index.meta.backup.manifesto : null;
+    return {
+      ...cfg,
+      rodando: this.backupRodando,
+      erro: this.backupErro,
+      arquivosNoManifesto: manifesto && manifesto.arquivos ? Object.keys(manifesto.arquivos).length : 0,
+      manifestoEm: manifesto ? manifesto.atualizadoEm || null : null,
+      vigia: this.vigia ? this.vigia.info() : null,
+      checkpoints: this.checkpoints.resumo(),
+      ultimoResultado: this._backupUltimo || null,
+    };
+  }
+
+  salvarBackup(cfg = {}) {
+    const atual = this._backupConfig();
+    const origem = 'origem' in cfg ? String(cfg.origem || '') : atual.origem;
+    const destino = 'destino' in cfg ? norm(String(cfg.destino || '')) : atual.destino;
+    if (origem) {
+      const abs = path.resolve(origem);
+      if (this.mounter.letter && abs.toUpperCase().startsWith(`${this.mounter.letter}:`)) throw new Error('The backed-up folder cannot be inside the Tele2Drive drive itself.');
+      try { if (!fs.statSync(abs).isDirectory()) throw new Error('not a folder'); } catch { throw new Error('That folder does not exist.'); }
+    }
+    this.config.backup = {
+      ativo: 'ativo' in cfg ? !!cfg.ativo : !!origem,
+      origem,
+      destino,
+      apagarRemovidos: 'apagarRemovidos' in cfg ? !!cfg.apagarRemovidos : atual.apagarRemovidos,
+      intervaloMin: 'intervaloMin' in cfg ? Math.max(0, Math.min(24 * 60, Number(cfg.intervaloMin) || 0)) : atual.intervaloMin,
+      vigiar: 'vigiar' in cfg ? !!cfg.vigiar : atual.vigiar,
+      ultimo: atual.ultimo,
+    };
+    this.saveConfig(this.config);
+    this._ligarBackup();
+    this._emit();
+    return this.backupInfo();
+  }
+
+  _ligarBackup() {
+    const cfg = this._backupConfig();
+    if (this._backupTimer) { clearInterval(this._backupTimer); this._backupTimer = null; }
+    if (this.vigia) this.vigia.parar();
+    if (!cfg.ativo || !cfg.origem) return;
+    if (cfg.vigiar && this.vigia) this.vigia.iniciar(cfg.origem);
+    if (cfg.intervaloMin > 0) {
+      this._backupTimer = setInterval(() => { this.executarBackup({ motivo: 'agendado' }).catch(() => {}); }, cfg.intervaloMin * 60 * 1000);
+      if (this._backupTimer.unref) this._backupTimer.unref();
+    }
+  }
+
+  _agendarBackupDeVigia() {
+    clearTimeout(this._backupVigiaT);
+    this._backupVigiaT = setTimeout(() => { this.executarBackup({ motivo: 'vigia' }).catch(() => {}); }, 1500);
+    if (this._backupVigiaT.unref) this._backupVigiaT.unref();
+  }
+
+  /** Runs one backup: plan from the folder, upload what changed, optionally delete what is gone. */
+  async executarBackup({ motivo = 'manual' } = {}) {
+    const cfg = this._backupConfig();
+    if (!cfg.origem) throw new Error('Choose the folder to back up first.');
+    if (!this.tg || !this.tg.peer) throw new Error('Sign in to Telegram first.');
+    if (this.backupRodando) return this.backupInfo();
+    this.backupRodando = true;
+    this.backupErro = null;
+    this._emit();
+    const resultado = { motivo, iniciadoEm: Date.now(), novos: 0, alterados: 0, duplicados: 0, iguais: 0, removidos: 0, falhas: 0, bytes: 0 };
+    try {
+      const arquivos = await backupMod.lerPasta(cfg.origem);
+      const manifestoAnterior = (this.index.meta.backup && this.index.meta.backup.manifesto) || null;
+      this.index.mkdirp(cfg.destino);
+      const planejado = backupMod.plano(manifestoAnterior, arquivos, { destinoRaiz: cfg.destino });
+      // Uma segunda passada confirma por hash os arquivos cujo tamanho bateu mas o mtime mudou.
+      for (const item of planejado.atualizar) {
+        try { item.sha256 = await require('./envio-local').hashArquivo(path.join(cfg.origem, item.rel)); } catch {}
+      }
+      for (const item of [...planejado.inserir, ...planejado.atualizar]) {
+        const origem = path.join(cfg.origem, item.rel);
+        try {
+          const r = await enviarArquivoLocal({
+            origem, destino: item.destino, index: this.index, storage: this.tg, chave: (this.config.cifrar && this.tg.chave) || null,
+            pontos: this.checkpoints,
+            ganchos: {
+              dedupeHit: (info) => this._dedupeHit(info),
+              guardarVersao: (node) => this._guardarVersao(node),
+              onProgress: () => { if (!this._backupProgressAt || Date.now() - this._backupProgressAt > 1500) { this._backupProgressAt = Date.now(); this._emit(); } },
+            },
+          });
+          if (r.estado === 'duplicado') resultado.duplicados++;
+          else if (r.estado === 'igual') resultado.iguais++;
+          else if (planejado.inserir.includes(item)) resultado.novos++;
+          else resultado.alterados++;
+          resultado.bytes += Number(r.size) || 0;
+          if (item.sha256 === undefined) item.sha256 = r.sha256;
+        } catch (e) {
+          resultado.falhas++;
+          this.log(`Backup failed for ${item.rel}:`, e.message);
+        }
+      }
+      if (cfg.apagarRemovidos) {
+        for (const item of planejado.apagar) {
+          try {
+            if (!this.index.get(item.destino)) continue;
+            const manter = recycleBin.capture(this.index, item.destino, { preserve: true });
+            resultado.removidos++;
+            if (!manter) this.log(`Backup: ${item.destino} was removed locally and moved to the Recycle Bin.`);
+          } catch (e) { this.log(`Backup could not remove ${item.destino}:`, e.message); }
+        }
+      }
+      const hashes = {};
+      for (const item of [...planejado.inserir, ...planejado.atualizar]) if (item.sha256) hashes[item.rel] = item.sha256;
+      const manifesto = backupMod.novoManifesto({ raiz: cfg.origem, destinoRaiz: cfg.destino, arquivos, anterior: manifestoAnterior, hashes });
+      if (!this.index.meta.backup) this.index.meta.backup = {};
+      this.index.meta.backup.manifesto = manifesto;
+      this.index.changed();
+      resultado.concluidoEm = Date.now();
+      this.config.backup = { ...(this.config.backup || {}), ultimo: resultado.concluidoEm };
+      this.saveConfig(this.config);
+      this._backupUltimo = resultado;
+      this.log(`Backup (${motivo}): ${resultado.novos} new, ${resultado.alterados} changed, ${resultado.duplicados} already stored, ${resultado.removidos} removed, ${resultado.falhas} failure(s).`);
+      return { ...this.backupInfo(), ultimoResultado: resultado };
+    } catch (e) {
+      this.backupErro = e.message;
+      this.log('Backup failed:', e.message);
+      throw e;
+    } finally {
+      this.backupRodando = false;
+      this._emit();
+    }
+  }
+
+  _dedupeHit(info) {
+    if (!this._dedupeAtivo()) return null;
+    const hit = dedupe.procurarDuplicado(this.index, info);
+    if (!hit) return null;
+    const partes = dedupe.partesCompartilhadas(hit);
+    return partes ? { path: hit.path, parts: partes } : null;
+  }
+
+  _guardarVersao(node) {
+    const max = this._versoesMax();
+    if (max <= 0) return null;
+    return versoes.guardar(this.index, node.path, node, { max });
+  }
+
+  // ---------- multi-device sync: conflicts (phase 4) ----------
+  async resolverConflito(copy, escolha) {
+    const conflito = syncRemoto.conflitos(this.index).find((c) => c.copy === copy);
+    if (!conflito) throw new Error('That conflict is no longer listed.');
+    const r = syncRemoto.resolver(this.index, { original: conflito.original, copy: conflito.copy }, escolha, { guardarVersao: (n) => this._guardarVersao(n) });
+    if (r.apagadas && r.apagadas.length) {
+      try { await this.esquecerPartes(r.apagadas); } catch (e) { this.log('Could not release the conflicting copy:', e.message); }
+    }
+    this.log(`Sync conflict settled: ${escolha} for ${conflito.original}.`);
+    this._emit();
+    return this._syncInfo();
+  }
+
+  async esquecerPartes(partes) { if (this.server && partes && partes.length) await this.server.esquecerPartes(partes); }
+
+  // ---------- file versions (phase 3) ----------
+  versions(path) {
+    const node = this.index.get(path);
+    if (!node || node.type !== 'file') throw new Error('That file is not in the drive.');
+    return { path: node.path, current: { size: node.size, mtime: node.mtime, sha256: node.sha256 || null }, versions: versoes.listar(this.index, node.path), max: this._versoesMax() };
+  }
+
+  async restoreVersion(path, at) {
+    const r = versoes.restaurar(this.index, path, at, { max: this._versoesMax() || versoes.MAX_POR_ARQUIVO });
+    this.log(`Restored an earlier version of ${path}.`);
+    // The content that was current became a version, so nothing is lost by restoring.
+    if (this.server && r && r.parts && r.parts.length) {
+      try { await this.server.esquecerPartes(r.parts); } catch (e) { this.log('Could not release the replaced messages:', e.message); }
+    }
+    this._emit();
+    return this.versions(path);
+  }
+
+  async deleteVersion(path, at) {
+    const partes = versoes.apagar(this.index, path, at);
+    if (partes.length && this.server) {
+      try { await this.server.esquecerPartes(partes); } catch (e) { this.log('Could not release the version messages:', e.message); }
+    }
+    this.log(`Dropped one stored version of ${path}.`);
+    this._emit();
+    return this.versions(path);
+  }
+
+  setDedupe(on) { this.config.dedupe = !!on; this.saveConfig(this.config); this._emit(); return this._dedupeAtivo(); }
+
+  setVersoesMax(n) {
+    this.config.versoesMax = Math.max(0, Math.min(20, Math.floor(Number(n) || 0)));
+    if (this.config.versoesMax === 0) {
+      // Turning history off drops what is stored, releasing the messages.
+      const partes = versoes.todasAsPartes(this.index);
+      if (this.index.meta.versoes) delete this.index.meta.versoes;
+      this.index.changed();
+      if (partes.length && this.server) this.server.esquecerPartes(partes).catch(() => {});
+    }
+    this.saveConfig(this.config);
+    this._emit();
+    return this._versoesMax();
   }
 
   importIndexBackup(data) {
@@ -937,14 +1305,18 @@ class Engine {
     return { files: this.index.stats().files, added, conflicts: (this.index.meta.syncConflicts || []).length };
   }
 
-  searchFiles({ query = '', favoritesOnly = false } = {}) {
-    const q = String(query || '').trim().toLocaleLowerCase();
+  /**
+   * Fuzzy search over the index (typo tolerant, token aware) with the optional filters used by the
+   * Drive tab. Favorites always float to the top of an equal-scoring result set.
+   */
+  searchFiles({ query = '', favoritesOnly = false, kind = 'all', sizeRange = 'all', dateRange = 'all', limit = busca.DEFAULT_LIMIT } = {}) {
     const favorites = new Set((this.config.favoritePaths || []).map(keyOf));
-    return [...this.index.nodes.values()].filter((n) => n.type === 'file')
-      .filter((n) => (!q || n.path.toLocaleLowerCase().includes(q)) && (!favoritesOnly || favorites.has(keyOf(n.path))))
-      .sort((a, b) => (favorites.has(keyOf(b.path)) - favorites.has(keyOf(a.path))) || a.path.localeCompare(b.path))
-      .slice(0, 200)
-      .map((n) => ({ path: n.path, size: n.size || 0, mtime: n.mtime || 0, favorite: favorites.has(keyOf(n.path)) }));
+    const nodes = [...this.index.nodes.values()]
+      .filter((n) => n.path !== '/')
+      .filter((n) => !favoritesOnly || favorites.has(keyOf(n.path)));
+    const { results, total } = busca.rankear(nodes, { query, kind: favoritesOnly && kind === 'all' ? 'all' : kind, sizeRange, dateRange, limit });
+    results.sort((a, b) => (favorites.has(keyOf(b.path)) - favorites.has(keyOf(a.path))) || (b.score - a.score) || a.path.localeCompare(b.path));
+    return results.map((r) => ({ path: r.path, size: r.size, mtime: r.mtime, type: r.type, score: r.score, favorite: favorites.has(keyOf(r.path)), total }));
   }
 
   setFavorite(p, favorite) {
@@ -955,6 +1327,68 @@ class Engine {
     this.config.favoritePaths = [...paths.values()];
     this.saveConfig(this.config);
     return true;
+  }
+
+  // ---------- previews and in-app file browser (phase 5) ----------
+  /** Everything the preview overlay needs to decide what to render. */
+  async previewInfo(p) {
+    const node = this.index.get(norm(p));
+    if (!node || node.type !== 'file') throw new Error('File not found.');
+    const info = previaConteudo.info(node.path, node);
+    let url = null;
+    if (['imagem', 'video', 'audio', 'pdf'].includes(info.previa)) {
+      // The local server normally runs already; a signed preview URL needs its port, not a mount.
+      if (!this.server && this.tg) await this._startServer();
+      if (!this.server) throw new Error('Sign in to Telegram first.');
+      url = this.server.previewUrl(node.path, { ttlMs: 10 * 60 * 1000 }).url;
+    }
+    return { ...info, url, nodes: this.index.list(node.path).length, parts: (node.parts || []).length };
+  }
+
+  /** Bounded text/Markdown/source read for the preview pane. */
+  async previewText(p, { limite = previaConteudo.LIMITE_TEXTO } = {}) {
+    const node = this.index.get(norm(p));
+    if (!node || node.type !== 'file') throw new Error('File not found.');
+    if (!this.tg) throw new Error('Sign in to Telegram first.');
+    const info = previaConteudo.info(node.path, node);
+    if (!['texto', 'codigo', 'markdown'].includes(info.previa)) throw new Error('This file type is not previewed as text.');
+    const r = await previaConteudo.lerTexto(node.parts || [], (part, from, to) => this.tg.readRange(part, from, to), { limite });
+    if (r.binario) return { binario: true, texto: '', html: '', info };
+    const html = info.previa === 'markdown' ? previaConteudo.markdownParaHtml(r.texto, limite) : previaConteudo.realcarCodigo(r.texto, limite);
+    return { binario: false, texto: r.texto, html, truncado: r.truncado, lido: r.lido, info };
+  }
+
+  /** One level of the index, for the in-app browser. */
+  listFolder(p = '/') {
+    const node = this.index.get(norm(p));
+    if (!node || node.type !== 'dir') throw new Error('Folder not found.');
+    const favorites = new Set((this.config.favoritePaths || []).map(keyOf));
+    const filhos = this.index.list(node.path)
+      .map((n) => ({
+        path: n.path, name: n.path.slice(n.path.lastIndexOf('/') + 1), type: n.type,
+        size: n.size || 0, mtime: n.mtime || 0, favorite: favorites.has(keyOf(n.path)),
+        previa: n.type === 'file' ? previaConteudo.classificar(n.path, { tamanho: n.size }).previa : 'pasta',
+      }))
+      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+    const partes = node.path === '/' ? [] : node.path.split('/').filter(Boolean).map(( nome, i, arr) => ({ name: nome, path: '/' + arr.slice(0, i + 1).join('/') }));
+    return { path: node.path, breadcrumb: [{ name: 'Drive', path: '/' }, ...partes], entries: filhos, total: filhos.length };
+  }
+
+  /** Member list of one archive, without extracting anything. */
+  async archiveMembers(indexPath) {
+    const grupo = this._archiveCatalog().find((a) => a.entryPath === norm(indexPath) || (a.parts || []).some((x) => x.path === norm(indexPath)));
+    if (!grupo) throw new Error('That archive is not in the catalog.');
+    const extractor = await findExtractor();
+    if (!extractor) throw new Error('Install 7-Zip or WinRAR to look inside archives.');
+    const arquivo = this.driveFilePath(grupo.entryPath || indexPath);
+    const indice = grupo.parts.findIndex((x) => x.primary) >= 0 ? grupo.parts.findIndex((x) => x.primary) : 0;
+    const caminho = grupo.parts[indice] ? this.driveFilePath(grupo.parts[indice].path) : arquivo;
+    const detalhes = await archivesMod.listMembers(extractor, caminho);
+    return {
+      archive: grupo.name, extractor: extractor.kind, members: detalhes.members.slice(0, 2000),
+      memberCount: detalhes.members.length, unpackedBytes: detalhes.unpackedBytes, encrypted: detalhes.encrypted,
+      missingVolumes: grupo.missingVolumes || [],
+    };
   }
 
   driveFilePath(p) {

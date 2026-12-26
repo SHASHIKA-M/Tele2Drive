@@ -75,6 +75,34 @@ class DriveServer {
     this._activeUploads = 0;
     this._uploadQueue = [];
     this._pauseWaiters = new Set();
+    // Preview URLs: the window needs to point <img>/<video>/<iframe> at this server, and those elements
+    // cannot send an Authorization header. A short-lived HMAC of the exact path lets them read one file
+    // for a few minutes, on loopback only, without handing out the WebDAV token.
+    this.previewSecret = crypto.randomBytes(32);
+  }
+
+  _previewAssinatura(caminho, exp) { return crypto.createHmac('sha256', this.previewSecret).update(`${exp}\n${norm(caminho)}`).digest('base64url'); }
+
+  /** { url, expiresAt } for one path; the URL works only for GET/HEAD and only until 'expiresAt'. */
+  previewUrl(caminho, { ttlMs = 10 * 60 * 1000, agora = Date.now } = {}) {
+    const exp = Math.floor((agora() + Math.max(1000, Number(ttlMs) || 0)) / 1000);
+    const assinatura = this._previewAssinatura(caminho, exp);
+    const caminhoCodificado = norm(caminho).split('/').map((x) => encodeURIComponent(x)).join('/');
+    return { url: `http://127.0.0.1:${this.port}${caminhoCodificado}?pt=${exp}.${assinatura}`, expiresAt: exp * 1000 };
+  }
+
+  _previewValido(req, p) {
+    let u;
+    try { u = new URL(req.url, 'http://x'); } catch { return false; }
+    const pt = u.searchParams.get('pt');
+    if (!pt) return false;
+    const [expTxt, assinatura] = String(pt).split('.');
+    const exp = Number(expTxt);
+    if (!Number.isInteger(exp) || !assinatura) return false;
+    if (exp * 1000 < Date.now()) return false;
+    const esperado = this._previewAssinatura(p, exp);
+    const a = Buffer.from(assinatura), b = Buffer.from(esperado);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
 
   listen(port = 0) {
@@ -402,11 +430,13 @@ class DriveServer {
   }
 
   async _handle(req, res) {
-    if (this.token) {
+    const p = this._pathOf(req);
+    // Preview URLs are read-only and path-bound: they never unlock writes or other paths.
+    const previa = (req.method === 'GET' || req.method === 'HEAD') && this._previewValido(req, p);
+    if (this.token && !previa) {
       const auth = req.headers.authorization || '';
       if (auth !== `Bearer ${this.token}`) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
     }
-    const p = this._pathOf(req);
     res.setHeader('DAV', '1,2');
     res.setHeader('MS-Author-Via', 'DAV');
     switch (req.method) {
@@ -632,6 +662,7 @@ class DriveServer {
         enviadoAntes += r.size;
         const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
         if (r.cx) x.cx = r.cx;
+        if (r.mac) x.mac = r.mac;
         parts.push(x);
         envio = null;
       };
@@ -686,13 +717,44 @@ class DriveServer {
     // grava no índice e apaga a versão antiga (se ninguém mais usa)
     const size = parts.reduce((a, x) => a + x.size, 0);
     const sha256 = contentHash.digest('hex');
-    const old = this.index.putFile(p, { size, parts, sha256 });
+
+    // Duplicata: o mesmo conteúdo (tamanho + SHA-256) já vive na conta. Aponta para as mensagens que já
+    // existem e apaga as que acabaram de ser enviadas — nada é guardado duas vezes.
+    let finais = parts, compartilhado = null;
+    if (this.ganchos.dedupeHit) {
+      try {
+        const hit = this.ganchos.dedupeHit({ path: p, sha256, size, parts });
+        const iguais = hit && hit.parts ? hit.parts : null;
+        if (iguais && iguais.length && require('./dedupe').mesmasPartes(iguais, parts)) {
+          finais = iguais;
+          compartilhado = hit.path || null;
+        }
+      } catch (e) { this.log('Duplicate check skipped:', e.message); }
+    }
+
+    // Histórico: o conteúdo que está sendo substituído vira uma versão em vez de sumir.
+    const atual = this.index.get(p);
+    if (atual && atual.type === 'file' && this.ganchos.guardarVersao && atual.parts && atual.parts.length) {
+      try { this.ganchos.guardarVersao(atual); } catch (e) { this.log('Could not keep the previous version:', e.message); }
+    }
+
+    const old = this.index.putFile(p, { size, parts: finais, sha256 });
     const seg = Math.max((Date.now() - t.started) / 1000, 0.1);
-    this.log(`Sent to Telegram: ${p} (${(size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s${chave ? ', encrypted' : ''})`);
+    this.log(compartilhado
+      ? `Already in the drive: ${p} (${(size / 1048576).toFixed(1)} MB, identical to ${compartilhado}); the new copy was discarded.`
+      : `Sent to Telegram: ${p} (${(size / 1048576).toFixed(1)} MB in ${Math.round(seg)} s${chave ? ', encrypted' : ''})`);
     if (this.ganchos.transferencia) { try { this.ganchos.transferencia({ id: t.id, success: true, name, size }); } catch {} }
-    await this._deleteOrphans(old, this.carenciaApagar);
+    if (compartilhado) await this._deleteOrphans(parts);
+    else await this._deleteOrphans(old, this.carenciaApagar);
     res.writeHead(existing ? 204 : 201);
     res.end();
+  }
+
+  /** Libera mensagens que deixaram de pertencer a qualquer arquivo, versão ou item da lixeira. */
+  async esquecerPartes(parts) {
+    if (!Array.isArray(parts) || !parts.length) return false;
+    await this._deleteOrphans(parts);
+    return true;
   }
 
   /**

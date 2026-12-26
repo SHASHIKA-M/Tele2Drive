@@ -76,6 +76,24 @@ Two ways to supply a key at runtime:
 - **Phone login** no longer assumes Brazil: the old code injected `+55` and validated DDD lengths.
 - Tests updated for the new strings, plus a migration/idempotency test.
 
+## Ideas adopted in v0.16.0
+
+Reviewed `senapati484/teledrive` (Tauri + React, in-app file browser) for ideas that fit this fork, which mounts Telegram as a Windows drive through WebDAV instead of showing a file list inside the app.
+
+Adopted:
+
+- **Connection route / proxy** (`src/proxy.js`). GramJS carries the route on the client, so a saved route is picked up by the next `TelegramClient`. Link parsing (`tg://proxy`, `t.me/proxy`, `tg://socks`, `t.me/socks`, `socks5://`), MTProxy secret decoding (hex, `dd` padding, `ee` Fake-TLS, base64) and validation come from that project's approach. Deliberate differences: HTTP CONNECT is refused (GramJS sockets cannot speak it), Fake-TLS secrets are reduced to their padded form and flagged in the UI (this build has no TLS wrapper), a route is made available **before** sign-in, and a change while a drive is mounted takes effect on the next connect because the local server keeps its client.
+- **App lock** (`src/app-lock.js`): PIN with scrypt hash, constant-time compare, throttled wrong attempts, idle auto-lock and lock-on-suspend. This fork adds main-process enforcement (every other IPC channel is refused, the state snapshot is redacted, the tray hides account names) and an option to unmount the drive while locked, which the in-app-browser design does not need.
+- **Ranked fuzzy search** (`src/busca.js`): trigram (Dice) typo tolerance and best-match ranking, plus inline filters (`ext:`, `type:`, `size>`/`size<`, `after:`, `before:`) and kind/size/date dropdowns. The scoring is adapted from that project's `searchEngine.ts`; folder-name matching is stricter here so a query cannot match unrelated paths.
+
+Considered and **not** ported (or ported later), with the reason:
+
+- In-app file browser, grid thumbnails, PDF/Office/CSV/code previews, archive explorer: this fork shows the drive in Windows Explorer, where the user's own apps already open those files. `src/previas.js`, `src/miniaturas.js` and `src/archives.js` cover what Explorer and Archive Center need.
+- 11-language i18n bundles: this fork keeps the English + Sinhala text map in `renderer/app.js`; moving to JSON locale files is a separate refactor.
+- Stronghold/biometric vault: Windows DPAPI (`safeStorage`) plus the optional file encryption in `src/cifra.js` already cover the local-secret problem here.
+- Move-to picker, drag-and-drop uploads, batch retries: native Explorer operations already provide these.
+- Automatic transport fallback/discovery (try direct, then proxies): not implemented; the route is explicit, and the Test button reports what actually answered.
+
 ## Intentionally NOT changed
 
 - `CHANNEL_TITLE` is now `Tele2Drive` (the channel is created with this name at first login), but `CHANNEL_MARK = '#teledisco-v1'` stays: it is the marker used to find the channel again. Changing it makes the app create a second channel and ignore the existing one.
