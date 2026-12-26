@@ -54,6 +54,10 @@ Expected: exit code 0 for each command, no `AssertionError`, no `FALHOU`, no unh
 > `dist/SHA256SUMS.txt` and uploads `tele2drive-windows` as a workflow artifact.
 >
 > Trigger it with **Actions → Windows tests and build → Run workflow**, or push to `main` / a `v*` tag.
+> The suites that need tools rather than an OS now skip with a reason instead of failing:
+> `test-icones` needs `regedit.exe` and `node_modules/electron/dist/electron.exe`, `test-drive` needs
+> `vendor/rclone.exe` and an installed WinFsp. The dispatch-only **Real drive mount** job fetches both and
+> runs the mount test for real.
 
 
 Preferred path (no local Windows needed): run the **Windows tests and build** workflow and download

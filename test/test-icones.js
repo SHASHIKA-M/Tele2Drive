@@ -11,6 +11,14 @@ const MB = 1024 * 1024;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdicones-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'regedit.exe');
+const ELECTRON_EXE = path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron.exe');
+// Platform prerequisites: a real Windows executable with an icon resource, plus the Electron binary the
+// thumbnail path reads from disk. Without them the suite cannot mean anything, so it says so and passes
+// instead of failing — the Windows CI job is the place where this really runs.
+if (process.platform !== 'win32' || !fs.existsSync(EXE) || !fs.existsSync(ELECTRON_EXE)) {
+  console.log(`SKIP: needs Windows with ${EXE} and ${ELECTRON_EXE} (run npm ci first)`);
+  process.exit(0);
+}
 
 (async () => {
   // ---------- leitura: abrir o começo de um arquivo não baixa 16 MB ----------

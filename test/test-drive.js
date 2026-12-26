@@ -12,6 +12,15 @@ const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
 const { Mounter, freeLetters } = require('../src/mount');
 
+// Platform prerequisites: Windows, the pinned rclone build in vendor/ and an installed WinFsp.
+// See docs/RELEASE-CHECKLIST.md §5 for how CI obtains them; without them the suite skips.
+const RCLONE_EXE = path.join(__dirname, '..', 'vendor', 'rclone.exe');
+const WINFSP = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'winfsp-x64.dll');
+if (process.platform !== 'win32' || !fs.existsSync(RCLONE_EXE) || !fs.existsSync(WINFSP)) {
+  console.log(`SKIP: needs Windows with ${RCLONE_EXE} and WinFsp installed (${WINFSP})`);
+  process.exit(0);
+}
+
 class FakeStorage {
   constructor(dir) { this.dir = dir; this.n = 1; this.uploads = 0; this.deleted = []; fs.mkdirSync(dir, { recursive: true }); }
   async uploadFile(local, name, caption, onP) { const id = this.n++; fs.copyFileSync(local, path.join(this.dir, String(id))); this.uploads++; onP && onP(1); return { msgId: id, size: fs.statSync(local).size }; }
@@ -55,7 +64,7 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
   // 2) montagem real
   const letter = (await freeLetters()).reverse()[0];
-  const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
+  const mounter = new Mounter({ rclonePath: RCLONE_EXE, cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
   const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 });
   console.log('montado', m);
   try {

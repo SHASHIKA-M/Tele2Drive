@@ -130,3 +130,46 @@ jobs:
         shell: pwsh
         run: |
           "Tag build: attach these artifacts to the GitHub release with the existing 'Build and attach public Windows release' workflow if a public build is needed." | Add-Content $env:GITHUB_STEP_SUMMARY
+
+  drive-e2e:
+    name: Real drive mount (rclone + WinFsp)
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # test-drive.js skips itself unless Windows, vendor/rclone.exe and WinFsp are all present, so this
+      # job is the only place where the real mount is exercised.
+      - name: Fetch pinned rclone
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'vendor'
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          $zip = Join-Path $tmp 'rclone.zip'
+          Invoke-WebRequest -Uri 'https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-windows-amd64.zip' -OutFile $zip
+          Expand-Archive $zip (Join-Path $tmp 'rclone') -Force
+          $exe = Get-ChildItem -Path (Join-Path $tmp 'rclone') -Filter rclone.exe -File -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'rclone.exe was not found in the archive.' }
+          New-Item -ItemType Directory -Force vendor | Out-Null
+          Copy-Item $exe.FullName vendor/rclone.exe -Force
+
+      - name: Install WinFsp
+        shell: pwsh
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP 'winfsp.msi'
+          Invoke-WebRequest -Uri 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $msi
+          Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
+          if (-not (Test-Path "$env:SystemRoot\System32\winfsp-x64.dll")) { throw 'WinFsp did not install.' }
+
+      - name: Mount the drive end to end
+        run: node test/test-drive.js
