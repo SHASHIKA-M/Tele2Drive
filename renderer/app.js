@@ -161,6 +161,13 @@ function renderPerformanceAnalytics(s) {
   $('performanceActivitySummary').textContent = `Telegram data measured: ${fmt(t.remoteBytes || 0)} fetched (all account readers, including prefetch) / ${fmt(request.write?.totalBytes || 0)} uploaded · observed requests: ${request.read?.active || 0} active WebDAV reads / ${t.active || 0} Telegram chunk reads (${t.queued || 0} queued) · ${request.write?.active || 0} active PUTs (${w.queuedUploads || 0} queued) · HTTP read latency ${request.read?.averageLatencyMs == null ? 'n/a' : `${Math.round(request.read.averageLatencyMs)} ms avg`} / write ${request.write?.averageLatencyMs == null ? 'n/a' : `${Math.round(request.write.averageLatencyMs)} ms avg`} · Telegram chunk latency ${t.remoteReadLatencyMs == null ? 'n/a' : `${Math.round(t.remoteReadLatencyMs)} ms avg (${t.remoteReadLatencySamples} samples)`} · read size ${fmt(request.read?.averageBytes || 0)} avg · access pattern ${request.read?.sequential || 0} sequential / ${request.read?.random || 0} random · RAM cache ${fmt(t.bytes || 0)} (evicted ${fmt(t.ramEvictedBytes || 0)}) · preview-cache evictions ${rc?.evictions || 0} (${fmt(rc?.evictedBytes || 0)}) · prefetch ${t.prefetch?.active || 0} active / ${t.prefetch?.queued || 0} queued · ${t.prefetch?.completed || 0} done / ${t.prefetch?.failed || 0} failed / ${t.prefetch?.cancelled || 0} cancelled; efficiency ${((t.prefetchEfficiency || 0) * 100).toFixed(1)}% · archive jobs ${account.at(-1)?.archiveJobs || 0} · sync ${account.at(-1)?.syncActive ? 'active' : 'idle'} · resource policy ${policy.profile || 'balanced'} / ${policy.pressure || 'normal'} · OS file handles not exposed by this WebDAV API.`;
 }
 
+async function resolverConflito(copy, escolha) {
+  const rotulo = escolha === 'usar-copia' ? 'Use the copy' : escolha === 'manter-original' ? 'Keep the original' : 'Keep both';
+  if (!confirm(`${rotulo} for ${copy}?`)) return;
+  const r = await chamar(null, 'resolveConflict', copy, escolha);
+  if (r) { toast('Conflict settled.'); searchLibrary(); }
+}
+
 function renderRecovery(s) {
   renderPerformanceAnalytics(s);
   const d = s.diagnostics || {};
@@ -210,8 +217,17 @@ function renderRecovery(s) {
   list.replaceChildren();
   if (!conflicts.length) list.innerHTML = '<p class="vazio">No conflicting edits found.</p>';
   else for (const c of conflicts) {
-    const row = document.createElement('div'); row.className = 'overview-row';
-    row.textContent = `${c.original} → preserved copy: ${c.copy}`;
+    const row = document.createElement('div'); row.className = 'file-result';
+    const nome = document.createElement('span'); nome.className = 'file-path';
+    nome.textContent = `${c.original} → ${c.copy}`;
+    const usar = document.createElement('button'); usar.className = 'sec'; usar.textContent = 'Use the copy';
+    usar.title = 'Replace the original with the other version (the replaced content stays in History)';
+    usar.onclick = () => resolverConflito(c.copy, 'usar-copia');
+    const manter = document.createElement('button'); manter.className = 'sec'; manter.textContent = 'Keep original';
+    manter.onclick = () => resolverConflito(c.copy, 'manter-original');
+    const ambos = document.createElement('button'); ambos.className = 'sec'; ambos.textContent = 'Keep both';
+    ambos.onclick = () => resolverConflito(c.copy, 'manter-ambos');
+    row.append(nome, usar, manter, ambos);
     list.appendChild(row);
   }
 }
@@ -510,6 +526,7 @@ function render(s) {
   $('infoPrevias').textContent = s.previas ? `In use: ${fmt(s.previas.bytes)} of ${fmt(s.previas.limite)} (${(s.previas.arquivos || 0).toLocaleString('en-US')} previews)` : (s.cachePreviasMB === 0 ? 'Off: nothing is stored on disk.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderDedupe(s);
+  renderBackup(s.backup);
   renderCifra(s.cifra);
   renderChave(s.apiKey);
 
@@ -699,6 +716,8 @@ async function carregarOpcoes() {
   sel.value = String(o.cachePreviasMB);
   pastaCacheEscolhida = undefined;
   $('infoPastaCache').textContent = o.pastaCache;
+  $('optSyncRemoto').checked = o.syncRemotoAuto !== false;
+  $('optSyncRemotoMin').value = String(o.syncRemotoMin || 5);
   $('optDedupe').checked = o.dedupe !== false;
   $('optVersoes').value = String(o.versoesMax === undefined ? 5 : o.versoesMax);
   atualizaModo();
@@ -788,6 +807,49 @@ $('btLimparChave').onclick = async () => {
 };
 
 // ---------- optional encryption ----------
+function renderBackup(b) {
+  if (!b) return;
+  if (document.activeElement !== $('optBackupOrigem')) $('optBackupOrigem').value = b.origem || '';
+  if (document.activeElement !== $('optBackupDestino')) $('optBackupDestino').value = b.destino || '';
+  $('optBackupAtivo').checked = !!b.ativo;
+  $('optBackupVigiar').checked = b.vigiar !== false;
+  $('optBackupApagar').checked = !!b.apagarRemovidos;
+  $('optBackupIntervalo').value = String(b.intervaloMin || 0);
+  const partes = [];
+  if (!b.origem) partes.push('No folder chosen yet.');
+  else if (b.rodando) partes.push('Backing up…');
+  else if (b.ultimoResultado) {
+    const u = b.ultimoResultado;
+    partes.push(`Last run: ${u.novos} new, ${u.alterados} changed, ${u.duplicados} already stored, ${u.removidos} removed, ${u.falhas} failure(s).`);
+  } else if (b.manifestoEm) partes.push(`Last snapshot ${new Date(b.manifestoEm).toLocaleString()} with ${b.arquivosNoManifesto} file(s).`);
+  else partes.push('Not backed up yet.');
+  if (b.vigia && b.origem) partes.push(b.vigia.ativo ? 'Watching the folder for changes.' : (b.vigia.erro || 'Not watching.'));
+  if (b.checkpoints && b.checkpoints.pendentes) partes.push(`${b.checkpoints.pendentes} interrupted upload(s) will resume (${fmt(b.checkpoints.bytes)}).`);
+  if (b.erro) partes.push(`Error: ${b.erro}`);
+  $('infoBackup').textContent = partes.join(' ');
+}
+$('btEscolherBackup').onclick = async () => {
+  const pasta = await chamar($('btEscolherBackup'), 'chooseBackupFolder');
+  if (!pasta) return;
+  $('optBackupOrigem').value = pasta;
+  if (!$('optBackupDestino').value) $('optBackupDestino').value = '/Backup/' + pasta.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+};
+$('btSalvarBackup').onclick = async () => {
+  const cfg = {
+    ativo: $('optBackupAtivo').checked, origem: $('optBackupOrigem').value, destino: $('optBackupDestino').value,
+    intervaloMin: Number($('optBackupIntervalo').value), vigiar: $('optBackupVigiar').checked, apagarRemovidos: $('optBackupApagar').checked,
+  };
+  const r = await chamar($('btSalvarBackup'), 'backupSave', cfg);
+  if (r) { toast('Backup settings saved.'); renderBackup(r); }
+};
+$('btBackupAgora').onclick = async () => {
+  const r = await chamar($('btBackupAgora'), 'backupNow');
+  if (r) { toast('Backup finished.'); renderBackup(r); }
+};
+$('btSalvarRemoto').onclick = async () => {
+  if (await chamar($('btSalvarRemoto'), 'salvarOpcoes', { syncRemotoAuto: $('optSyncRemoto').checked, syncRemotoMin: Number($('optSyncRemotoMin').value) })) toast('Saved.');
+};
+
 function renderDedupe(s) {
   const el = $('infoDedupe');
   if (!el) return;
@@ -918,6 +980,12 @@ function renderSync(sy) {
   else st.textContent = sy.marcadas ? `${sy.marcadas} chat(s) selected. Click Sync now.` : 'Not synced yet. Select the chats below and click Sync now.';
   $('syncBarra').classList.toggle('oculto', !sy.rodando);
   $('btSincronizar').disabled = !!sy.rodando;
+  const rem = sy.remoto || null;
+  if (rem && $('infoRemoto')) {
+    $('infoRemoto').textContent = rem.auto === false
+      ? 'Automatic check is off: use Sync now when you switch computers.'
+      : `Checking every ${rem.intervaloMin} minute(s)${sy.ultimaBusca ? ` · last check ${quando(sy.ultimaBusca)}` : ''} · ${rem.total || 0} conflict(s) to settle.`;
+  }
   if (!syncFilterDirty) {
     const f = sy.filter || { categories: ['Photos', 'Videos', 'Music', 'Documents', 'Programs', 'Archives', 'Other'], maxSizeMB: 0 };
     document.querySelectorAll('[data-filter-category]').forEach((x) => { x.checked = f.categories.includes(x.dataset.filterCategory); });

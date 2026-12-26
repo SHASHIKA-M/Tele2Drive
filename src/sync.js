@@ -153,6 +153,19 @@ function mesclarMeta(base, local, remoto) {
   if (!out.recycleBin.length) delete out.recycleBin;
   if (Object.keys(removed).length) out.recycleBinRemoved = removed;
   else delete out.recycleBinRemoved;
+  // Histórico de versões: junta as listas dos dois lados (por instante) para que as mensagens de uma
+  // versão guardada no outro computador não fiquem órfãs e sejam apagadas por engano.
+  const mv = {};
+  for (const lado of [remoto?.versoes, local?.versoes]) {
+    for (const [k, lista] of Object.entries(lado || {})) {
+      if (!Array.isArray(lista)) continue;
+      const atual = mv[k] || [];
+      for (const v of lista) if (v && Number.isFinite(v.at) && !atual.some((x) => x.at === v.at)) atual.push(v);
+      atual.sort((a, b) => (b.at || 0) - (a.at || 0));
+      mv[k] = atual.slice(0, 20);
+    }
+  }
+  if (Object.keys(mv).length) out.versoes = mv; else delete out.versoes;
   // chave de criptografia: vale a mais nova (troca de senha feita em outro PC)
   if (local?.cifra || remoto?.cifra) out.cifra = (local?.cifra?.at || 0) >= (remoto?.cifra?.at || 0) ? (local?.cifra || remoto.cifra) : remoto.cifra;
   // pastas = canais: junta por canal (a mais recente vence; lastId = maior)

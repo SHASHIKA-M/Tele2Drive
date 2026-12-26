@@ -138,7 +138,8 @@ Phase status is tracked in §7.
 | P1 | done — this document |
 | P2 | done — encrypt-then-MAC per part, integrity check authenticates, key fingerprint + recovery kit, `test/test-cifra-autenticada.js` |
 | P3 | done — `src/dedupe.js` (SHA-256 dedupe with no re-upload on hit), `src/versoes.js` (bounded version history, restore/delete), Options card, History dialog, `test/test-dedupe-versoes.js`, `test/test-dedupe-upload.js` |
-| P4…P8 | next: backup + watcher, resumable uploads, remote delta sync, previews/archive browsing, Hello unlock, Android contract, perf/polish |
+| P4 | done — `src/backup.js` (manifest + plan + restore preview), `src/vigia.js` (coalesced watcher), `src/checkpoints.js` + `src/envio-local.js` (resumable, hash-first local uploads that dedupe before sending), `src/sync-remoto.js` (auto pull decision + conflict actions), Options/Sync UI, `test/test-backup-sync.js`, `test/test-envio-local.js` |
+| P5…P8 | next: previews (PDF/image/AV/markdown/source) + archive browsing, Windows Hello unlock, Android contract, perf/polish/release candidate |
 
 In-app file browser (item 1/2 of §2) is delivered in P3 as the search/History surface plus Options;
 the full tree browser arrives with the preview overlay in P5, because both share the same folder

@@ -22,6 +22,11 @@ const proxyModule = require('./proxy');
 const busca = require('./busca');
 const dedupe = require('./dedupe');
 const versoes = require('./versoes');
+const backupMod = require('./backup');
+const { Vigia } = require('./vigia');
+const { Checkpoints } = require('./checkpoints');
+const { enviarArquivoLocal } = require('./envio-local');
+const syncRemoto = require('./sync-remoto');
 
 function normalizaTelefone(p) {
   let s = String(p || '').trim();
@@ -71,6 +76,11 @@ class Engine {
     this.tg = null;
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.operationJournal = new OperationJournal(path.join(dataDir, 'operations-journal.json'));
+    this.checkpoints = new Checkpoints(path.join(dataDir, 'checkpoints.json'));
+    this.backupRodando = false;
+    this.backupErro = null;
+    this._backupTimer = null;
+    this.vigia = new Vigia({ fsWatch: process.platform === 'win32' ? require('fs').watch : null, log: this.log, aoMudar: () => this._agendarBackupDeVigia() });
     this._health = { lastTelegramSuccessAt: null, lastTelegramErrorAt: null, lastTelegramError: null, reconnectAttempts: 0 };
     this.performanceMonitor = getPerformanceMonitor();
     this._performanceHistory = [];
@@ -230,6 +240,7 @@ class Engine {
       cacheMaxAgeDays: this._cacheMaxAgeDays(),
       resourceProfile: this._resourceProfile(),
       dedupe: { ativo: this._dedupeAtivo(), ...dedupe.resumo(this.index) },
+      backup: this.backupInfo(),
       versoes: { max: this._versoesMax(), ...versoes.resumo(this.index) },
       cifra: this._cifraInfo(),
       freeLetters: this._letters || [],
@@ -719,6 +730,8 @@ class Engine {
       proxima: this._proximaSync(),
       filter: this.config.syncFilter || { categories: ['Photos', 'Videos', 'Music', 'Documents', 'Programs', 'Archives', 'Other'], maxSizeMB: 0 },
       pastas: this.pastas.lista(),
+      conflitos: syncRemoto.conflitos(this.index),
+      remoto: { auto: this.config.syncRemotoAuto !== false, intervaloMin: Math.max(1, Math.min(24 * 60, Number(this.config.syncRemotoMin) || 5)), ...syncRemoto.resumo(this.index) },
     };
   }
 
@@ -808,6 +821,15 @@ class Engine {
     this._pararTimers();
     this._parando = false;
     this._tBusca = setInterval(() => { if (!this._sync) this.buscarMudancas().catch((e) => this.log('Change check failed:', e.message)); }, 60 * 1000);
+    // Multi-device: pull another computer's index on its own schedule, not only when asked.
+    this._tRemoto = setInterval(() => {
+      const ativo = this.config.syncRemotoAuto !== false;
+      if (!ativo || this._sync || !this.tg || !this.tg.peer) return;
+      const intervalo = Math.max(1, Math.min(24 * 60, Number(this.config.syncRemotoMin) || 5)) * 60 * 1000;
+      if (this._ultimaBusca && Date.now() - this._ultimaBusca < intervalo) return;
+      this.buscarMudancas().catch((e) => this.log('Remote index check failed:', e.message));
+    }, 60 * 1000);
+    if (this._tRemoto.unref) this._tRemoto.unref();
     // sincronização automática: a cada X minutos ou todo dia num horário (Sincronizar > agenda)
     this._inicioTimers = Date.now();
     const auto = () => {
@@ -821,6 +843,7 @@ class Engine {
     const pastas = () => { if (!this._sync) this.cicloPastas(false).catch((e) => this.log('Folders:', e.errorMessage || e.message)); };
     this._tPastas = setInterval(pastas, 2 * 60 * 1000);
     this._tPastas1 = setTimeout(pastas, 10 * 1000);
+    this._ligarBackup();
   }
 
   /** Pastas = canais: cria canais de pastas novas, detecta canais novos, traz o que chegou nos canais. */
@@ -865,7 +888,9 @@ class Engine {
 
   _pararTimers() {
     this._parando = true;
-    clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
+    clearInterval(this._tBusca); clearInterval(this._tRemoto); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
+    if (this._backupTimer) { clearInterval(this._backupTimer); this._backupTimer = null; }
+    if (this.vigia) this.vigia.parar();
   }
 
   async _startServer() {
@@ -1033,6 +1058,184 @@ class Engine {
       this._emit();
     }
   }
+
+  // ---------- folder backup + watcher (phase 4) ----------
+  /** Normalised backup settings; the manifest lives in the index so another computer can restore too. */
+  _backupConfig() {
+    const b = this.config.backup && typeof this.config.backup === 'object' ? this.config.backup : {};
+    const origem = typeof b.origem === 'string' ? b.origem : '';
+    let destino = typeof b.destino === 'string' && b.destino.trim() ? norm(b.destino) : '';
+    if (!destino) destino = origem ? `/Backup/${path.basename(origem)}` : '/Backup';
+    return {
+      ativo: !!b.ativo && !!origem,
+      origem,
+      destino,
+      apagarRemovidos: b.apagarRemovidos === true,
+      intervaloMin: Math.max(0, Math.min(24 * 60, Number(b.intervaloMin) || 0)),
+      vigiar: b.vigiar !== false,
+      ultimo: b.ultimo || null,
+    };
+  }
+
+  backupInfo() {
+    const cfg = this._backupConfig();
+    const manifesto = this.index.meta.backup && this.index.meta.backup.manifesto ? this.index.meta.backup.manifesto : null;
+    return {
+      ...cfg,
+      rodando: this.backupRodando,
+      erro: this.backupErro,
+      arquivosNoManifesto: manifesto && manifesto.arquivos ? Object.keys(manifesto.arquivos).length : 0,
+      manifestoEm: manifesto ? manifesto.atualizadoEm || null : null,
+      vigia: this.vigia ? this.vigia.info() : null,
+      checkpoints: this.checkpoints.resumo(),
+      ultimoResultado: this._backupUltimo || null,
+    };
+  }
+
+  salvarBackup(cfg = {}) {
+    const atual = this._backupConfig();
+    const origem = 'origem' in cfg ? String(cfg.origem || '') : atual.origem;
+    const destino = 'destino' in cfg ? norm(String(cfg.destino || '')) : atual.destino;
+    if (origem) {
+      const abs = path.resolve(origem);
+      if (this.mounter.letter && abs.toUpperCase().startsWith(`${this.mounter.letter}:`)) throw new Error('The backed-up folder cannot be inside the Tele2Drive drive itself.');
+      try { if (!fs.statSync(abs).isDirectory()) throw new Error('not a folder'); } catch { throw new Error('That folder does not exist.'); }
+    }
+    this.config.backup = {
+      ativo: 'ativo' in cfg ? !!cfg.ativo : !!origem,
+      origem,
+      destino,
+      apagarRemovidos: 'apagarRemovidos' in cfg ? !!cfg.apagarRemovidos : atual.apagarRemovidos,
+      intervaloMin: 'intervaloMin' in cfg ? Math.max(0, Math.min(24 * 60, Number(cfg.intervaloMin) || 0)) : atual.intervaloMin,
+      vigiar: 'vigiar' in cfg ? !!cfg.vigiar : atual.vigiar,
+      ultimo: atual.ultimo,
+    };
+    this.saveConfig(this.config);
+    this._ligarBackup();
+    this._emit();
+    return this.backupInfo();
+  }
+
+  _ligarBackup() {
+    const cfg = this._backupConfig();
+    if (this._backupTimer) { clearInterval(this._backupTimer); this._backupTimer = null; }
+    if (this.vigia) this.vigia.parar();
+    if (!cfg.ativo || !cfg.origem) return;
+    if (cfg.vigiar && this.vigia) this.vigia.iniciar(cfg.origem);
+    if (cfg.intervaloMin > 0) {
+      this._backupTimer = setInterval(() => { this.executarBackup({ motivo: 'agendado' }).catch(() => {}); }, cfg.intervaloMin * 60 * 1000);
+      if (this._backupTimer.unref) this._backupTimer.unref();
+    }
+  }
+
+  _agendarBackupDeVigia() {
+    clearTimeout(this._backupVigiaT);
+    this._backupVigiaT = setTimeout(() => { this.executarBackup({ motivo: 'vigia' }).catch(() => {}); }, 1500);
+    if (this._backupVigiaT.unref) this._backupVigiaT.unref();
+  }
+
+  /** Runs one backup: plan from the folder, upload what changed, optionally delete what is gone. */
+  async executarBackup({ motivo = 'manual' } = {}) {
+    const cfg = this._backupConfig();
+    if (!cfg.origem) throw new Error('Choose the folder to back up first.');
+    if (!this.tg || !this.tg.peer) throw new Error('Sign in to Telegram first.');
+    if (this.backupRodando) return this.backupInfo();
+    this.backupRodando = true;
+    this.backupErro = null;
+    this._emit();
+    const resultado = { motivo, iniciadoEm: Date.now(), novos: 0, alterados: 0, duplicados: 0, iguais: 0, removidos: 0, falhas: 0, bytes: 0 };
+    try {
+      const arquivos = await backupMod.lerPasta(cfg.origem);
+      const manifestoAnterior = (this.index.meta.backup && this.index.meta.backup.manifesto) || null;
+      this.index.mkdirp(cfg.destino);
+      const planejado = backupMod.plano(manifestoAnterior, arquivos, { destinoRaiz: cfg.destino });
+      // Uma segunda passada confirma por hash os arquivos cujo tamanho bateu mas o mtime mudou.
+      for (const item of planejado.atualizar) {
+        try { item.sha256 = await require('./envio-local').hashArquivo(path.join(cfg.origem, item.rel)); } catch {}
+      }
+      for (const item of [...planejado.inserir, ...planejado.atualizar]) {
+        const origem = path.join(cfg.origem, item.rel);
+        try {
+          const r = await enviarArquivoLocal({
+            origem, destino: item.destino, index: this.index, storage: this.tg, chave: (this.config.cifrar && this.tg.chave) || null,
+            pontos: this.checkpoints,
+            ganchos: {
+              dedupeHit: (info) => this._dedupeHit(info),
+              guardarVersao: (node) => this._guardarVersao(node),
+              onProgress: () => { if (!this._backupProgressAt || Date.now() - this._backupProgressAt > 1500) { this._backupProgressAt = Date.now(); this._emit(); } },
+            },
+          });
+          if (r.estado === 'duplicado') resultado.duplicados++;
+          else if (r.estado === 'igual') resultado.iguais++;
+          else if (planejado.inserir.includes(item)) resultado.novos++;
+          else resultado.alterados++;
+          resultado.bytes += Number(r.size) || 0;
+          if (item.sha256 === undefined) item.sha256 = r.sha256;
+        } catch (e) {
+          resultado.falhas++;
+          this.log(`Backup failed for ${item.rel}:`, e.message);
+        }
+      }
+      if (cfg.apagarRemovidos) {
+        for (const item of planejado.apagar) {
+          try {
+            if (!this.index.get(item.destino)) continue;
+            const manter = recycleBin.capture(this.index, item.destino, { preserve: true });
+            resultado.removidos++;
+            if (!manter) this.log(`Backup: ${item.destino} was removed locally and moved to the Recycle Bin.`);
+          } catch (e) { this.log(`Backup could not remove ${item.destino}:`, e.message); }
+        }
+      }
+      const hashes = {};
+      for (const item of [...planejado.inserir, ...planejado.atualizar]) if (item.sha256) hashes[item.rel] = item.sha256;
+      const manifesto = backupMod.novoManifesto({ raiz: cfg.origem, destinoRaiz: cfg.destino, arquivos, anterior: manifestoAnterior, hashes });
+      if (!this.index.meta.backup) this.index.meta.backup = {};
+      this.index.meta.backup.manifesto = manifesto;
+      this.index.changed();
+      resultado.concluidoEm = Date.now();
+      this.config.backup = { ...(this.config.backup || {}), ultimo: resultado.concluidoEm };
+      this.saveConfig(this.config);
+      this._backupUltimo = resultado;
+      this.log(`Backup (${motivo}): ${resultado.novos} new, ${resultado.alterados} changed, ${resultado.duplicados} already stored, ${resultado.removidos} removed, ${resultado.falhas} failure(s).`);
+      return { ...this.backupInfo(), ultimoResultado: resultado };
+    } catch (e) {
+      this.backupErro = e.message;
+      this.log('Backup failed:', e.message);
+      throw e;
+    } finally {
+      this.backupRodando = false;
+      this._emit();
+    }
+  }
+
+  _dedupeHit(info) {
+    if (!this._dedupeAtivo()) return null;
+    const hit = dedupe.procurarDuplicado(this.index, info);
+    if (!hit) return null;
+    const partes = dedupe.partesCompartilhadas(hit);
+    return partes ? { path: hit.path, parts: partes } : null;
+  }
+
+  _guardarVersao(node) {
+    const max = this._versoesMax();
+    if (max <= 0) return null;
+    return versoes.guardar(this.index, node.path, node, { max });
+  }
+
+  // ---------- multi-device sync: conflicts (phase 4) ----------
+  async resolverConflito(copy, escolha) {
+    const conflito = syncRemoto.conflitos(this.index).find((c) => c.copy === copy);
+    if (!conflito) throw new Error('That conflict is no longer listed.');
+    const r = syncRemoto.resolver(this.index, { original: conflito.original, copy: conflito.copy }, escolha, { guardarVersao: (n) => this._guardarVersao(n) });
+    if (r.apagadas && r.apagadas.length) {
+      try { await this.esquecerPartes(r.apagadas); } catch (e) { this.log('Could not release the conflicting copy:', e.message); }
+    }
+    this.log(`Sync conflict settled: ${escolha} for ${conflito.original}.`);
+    this._emit();
+    return this._syncInfo();
+  }
+
+  async esquecerPartes(partes) { if (this.server && partes && partes.length) await this.server.esquecerPartes(partes); }
 
   // ---------- file versions (phase 3) ----------
   versions(path) {

@@ -193,8 +193,18 @@
     </div>
     <div class="cartao" id="conflictCard">
       <h2>Sync conflicts</h2>
-      <p class="dica">When two computers edit the same file independently, both versions are kept. The extra copy has a deterministic “sync conflict” suffix.</p>
+      <p class="dica">When two computers edit the same file independently, both versions are kept. The extra copy has a deterministic “sync conflict” suffix. Settle each one here: keep the original, use the copy (the replaced content stays in History), or keep both.</p>
       <div id="syncConflicts" class="file-results"><p class="vazio">No conflicting edits found.</p></div>
+    </div>
+    <div class="cartao">
+      <h2>Other computers</h2>
+      <p class="dica">Each computer writes its index to the channel. Tele2Drive can look for a newer one on its own instead of waiting for you to press a button: nothing is uploaded by looking, and a merge only happens when the channel really has a newer snapshot.</p>
+      <label class="chave"><input type="checkbox" id="optSyncRemoto"> Check for a newer index from my other computers automatically</label>
+      <label>How often<select id="optSyncRemotoMin">
+        <option value="1">Every minute</option><option value="5">Every 5 minutes</option><option value="15">Every 15 minutes</option><option value="60">Every hour</option>
+      </select></label>
+      <div class="acoes"><button class="sec" id="btSalvarRemoto">Save</button></div>
+      <p class="dica" id="infoRemoto"></p>
     </div>
     <div class="cartao">
       <h2>Folders = private channels</h2>
@@ -290,6 +300,27 @@
       <label>Keep deleted files for<select id="optRecycleDays"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>
       <div id="recycleList" class="file-results"><p class="vazio">Recycle Bin is empty.</p></div>
       <div class="acoes"><button class="perigo" id="btEmptyTrash">Empty Recycle Bin</button></div>
+    </div>
+    <div class="cartao">
+      <h2>Folder backup</h2>
+      <p class="dica">Mirror a folder of this computer into a folder of the drive. The first run uploads everything; later runs compare size, date and SHA-256 and only send what actually changed. An interrupted upload resumes where it stopped instead of starting over.</p>
+      <label class="chave"><input type="checkbox" id="optBackupAtivo"> Back up this folder automatically</label>
+      <div class="linha">
+        <label>Folder on this computer<input id="optBackupOrigem" placeholder="C:\Users\me\Documents" readonly></label>
+        <label>Folder in the drive<input id="optBackupDestino" placeholder="/Backup/Documents"></label>
+      </div>
+      <div class="acoes"><button class="sec" id="btEscolherBackup">Choose folder…</button></div>
+      <div class="linha">
+        <label>Run every<select id="optBackupIntervalo">
+          <option value="0">Only when I press Back up now</option>
+          <option value="15">15 minutes</option><option value="60">1 hour</option>
+          <option value="360">6 hours</option><option value="1440">Once a day</option>
+        </select></label>
+        <label class="chave"><input type="checkbox" id="optBackupVigiar"> Watch for changes (acts a few seconds later)</label>
+      </div>
+      <label class="chave"><input type="checkbox" id="optBackupApagar"> Also move files deleted here to the Recycle Bin</label>
+      <div class="acoes"><button class="prim" id="btBackupAgora">Back up now</button><button class="sec" id="btSalvarBackup">Save</button></div>
+      <p class="dica" id="infoBackup"></p>
     </div>
     <div class="cartao">
       <h2>Duplicates and file versions</h2>

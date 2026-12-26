@@ -590,6 +590,14 @@ ipcMain.handle('pauseUploads', wrap(() => engine.pauseUploads()));
 ipcMain.handle('resumeUploads', wrap(() => engine.resumeUploads()));
 ipcMain.handle('cancelUpload', wrap((id) => engine.cancelUpload(id)));
 ipcMain.handle('searchFiles', wrap((o) => engine.searchFiles(o)));
+ipcMain.handle('backupInfo', wrap(() => engine.backupInfo()));
+ipcMain.handle('backupSave', wrap((cfg) => engine.salvarBackup(cfg || {})));
+ipcMain.handle('backupNow', wrap(() => engine.executarBackup({ motivo: 'manual' })));
+ipcMain.handle('chooseBackupFolder', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Folder to back up into Tele2Drive', properties: ['openDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+}));
+ipcMain.handle('resolveConflict', wrap((copy, escolha) => engine.resolverConflito(copy, escolha)));
 ipcMain.handle('versions', wrap((p) => engine.versions(p)));
 ipcMain.handle('restoreVersion', wrap((p, at) => engine.restoreVersion(p, at)));
 ipcMain.handle('deleteVersion', wrap((p, at) => engine.deleteVersion(p, at)));
@@ -739,6 +747,8 @@ ipcMain.handle('opcoes', wrap(() => ({
   recycleBinDays: Math.max(1, Math.min(365, Number(config.recycleBinDays) || 30)),
   dedupe: engine._dedupeAtivo(),
   versoesMax: engine._versoesMax(),
+  syncRemotoAuto: config.syncRemotoAuto !== false,
+  syncRemotoMin: Math.max(1, Math.min(24 * 60, Number(config.syncRemotoMin) || 5)),
   transferNotifications: config.transferNotifications === true,
   theme: config.theme === 'light' ? 'light' : 'dark',
   language: config.language === 'si' ? 'si' : 'en',
@@ -776,6 +786,8 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
     targetConfig.recycleBinDays = Math.max(1, Math.min(365, Number(o.recycleBinDays) || 30));
     await targetEngine.purgeTrash();
   }
+  if ('syncRemotoAuto' in o) targetConfig.syncRemotoAuto = !!o.syncRemotoAuto;
+  if ('syncRemotoMin' in o) targetConfig.syncRemotoMin = Math.max(1, Math.min(24 * 60, Number(o.syncRemotoMin) || 5));
   if ('dedupe' in o) targetEngine.setDedupe(o.dedupe);
   if ('versoesMax' in o) targetEngine.setVersoesMax(o.versoesMax);
   if ('transferNotifications' in o) targetConfig.transferNotifications = !!o.transferNotifications;

@@ -87,6 +87,17 @@ const checks = {
     && engine.includes('dedupe.procurarDuplicado'),
   'authenticated encryption wired': fs.readFileSync(path.join(root, 'src', 'cifra.js'), 'utf8').includes('function criarMac')
     && server.includes('x.mac = r.mac') && engine.includes('cifra.macConfere(part.mac'),
+  'folder backup wired': ['backupInfo', 'backupSave', 'backupNow', 'chooseBackupFolder']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && stub.includes(`'${k}'`) && preload.includes(`call('${k}')`))
+    && ['src/backup.js', 'src/vigia.js', 'src/checkpoints.js', 'src/envio-local.js'].every((f) => fs.existsSync(path.join(root, f)))
+    && engine.includes('backupMod.lerPasta(') && engine.includes('enviarArquivoLocal({')
+    && ['optBackupAtivo', 'optBackupOrigem', 'optBackupDestino', 'optBackupIntervalo', 'btBackupAgora'].every((id) => htmlIds.has(id) && js.includes(`$('${id}')`)),
+  'resumable uploads wired': fs.readFileSync(path.join(root, 'src', 'telegram.js'), 'utf8').includes('pularBytes')
+    && fs.readFileSync(path.join(root, 'src', 'envio-local.js'), 'utf8').includes('retomar')
+    && engine.includes('this.checkpoints = new Checkpoints('),
+  'multi-device conflict actions wired': main.includes("ipcMain.handle('resolveConflict'") && preload.includes("call('resolveConflict')")
+    && engine.includes('syncRemoto.resolver(') && js.includes("resolverConflito(c.copy, 'usar-copia')")
+    && htmlIds.has('optSyncRemoto') && htmlIds.has('infoRemoto'),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

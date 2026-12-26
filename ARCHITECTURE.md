@@ -51,6 +51,16 @@ Queues remain bounded: Telegram remote reads 64, WebDAV uploads 64 waiting / two
 
 `src/busca.js` scores index nodes instead of filtering them with a substring test: exact, whole-token, prefix and substring matches rank above a trigram (Dice) similarity fallback that catches typos, and a folder-name match is scored strictly so unrelated files are not pulled in. Every query token must match something. Inline filters (`ext:pdf`, `type:folder`, `size>5mb`, `after:2024-01-01`) and the Drive-tab dropdowns (kind/size/date) are applied first, then results are ranked, capped at 200 and returned with the total count. Search reads the local index only; it never contacts Telegram.
 
+## Authenticated encryption, deduplication and versions
+
+Encrypted uploads are AES-256-CTR on the wire (random access is what makes video seeking and thumbnails possible) plus an HMAC-SHA256 of the ciphertext, taken with a subkey derived through HKDF-SHA256 from the master key. The tag lives in the index (`part.mac`) and is verified by the integrity check in the same pass that re-reads the plaintext for SHA-256, so a tampered file is reported as an authentication mismatch instead of being served. Files uploaded before 0.17.0 have no tag and are reported as "without a MAC" rather than as verified. The key fingerprint shown in Options comes from the wrapped key and is stable across computers; the recovery kit stores that wrapped key only.
+
+`src/dedupe.js` turns the SHA-256 the index already keeps into storage deduplication: when an upload matches an existing file by size, hash and part layout, the new path points at the messages that already exist and the fresh copy is deleted. Every node owns its own part list, so deleting one copy cannot break another. `src/versoes.js` keeps previous contents as references (default five per file, oldest pruned first, with an 8 GB account budget and a 5,000-path cap); version parts are protected from the orphan cleaner through `IndexStore.usedTags()`, and restoring swaps content while keeping the replaced content as a version.
+
+## Backup, watcher and resumable uploads
+
+`src/backup.js` is pure planning: a folder walk, a manifest of `{size, mtime, sha256}` and a plan of additions, changes and removals. `src/vigia.js` watches the folder and coalesces raw events into one run. `src/envio-local.js` uploads one local file through the same Telegram path as the drive, but hashes first — so identical content is not uploaded at all — and keeps a checkpoint (`src/checkpoints.js`, file id plus accepted parts) so an interrupted transfer continues from where it stopped. Checkpoints are only reused when the source still matches in size and hash. `src/sync-remoto.js` decides when another computer's index should be pulled and settles conflicts with three explicit choices.
+
 ## Security boundaries
 
 The renderer receives only fixed IPC methods through `preload.js`. It cannot supply an executable path or raw command line. The main process chooses a destination using Electron's native directory dialog; the engine confirms the target is a directory and the archive path is still indexed. Child processes are launched with argument arrays and `shell: false` (the default). Archive catalog names are rendered with `textContent`.
