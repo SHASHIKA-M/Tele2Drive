@@ -643,6 +643,36 @@ async function abrirMembros(arquivo) {
   }
 }
 
+// ---------- Android / LAN access (phase 9) ----------
+function renderLan(lan) {
+  if (!lan || !$('lanEstado')) return;
+  if (document.activeElement !== $('lanAtivo')) $('lanAtivo').checked = !!lan.ativo;
+  if (document.activeElement !== $('lanPorta')) $('lanPorta').value = String(lan.porta || 8484);
+  const partes = [];
+  partes.push(lan.ativo ? 'On' : 'Off (the server answers on 127.0.0.1 only)');
+  if (lan.ativo) {
+    if (!lan.ip) partes.push('no network address: connect to Wi-Fi or Ethernet first');
+    else if (lan.ligado) partes.push(`address ${lan.url} · user ${lan.utilizador} · password = this session's token`);
+    else partes.push(`will answer on ${lan.url} once the drive/server is running`);
+    if (lan.ativo && lan.porta < 1024) partes.push('ports below 1024 need administrator rights');
+  }
+  $('lanEstado').textContent = partes.join(' · ');
+}
+$('btLanSalvar').onclick = async () => {
+  const ativo = $('lanAtivo').checked;
+  const porta = Number($('lanPorta').value) || 8484;
+  if (ativo && !confirm(`Allow any device on this network to reach the drive on port ${porta}? Every request needs the session password, and the traffic is not encrypted.`)) return;
+  const r = await chamar($('btLanSalvar'), 'lanSalvar', { ativo, porta });
+  if (!r) return;
+  renderLan(r);
+  if (estado) estado.lan = r;
+  toast(ativo ? `LAN access on: ${r.url || 'no address yet'}` : 'LAN access off.');
+};
+$('btLanCopiar').onclick = async () => {
+  const r = await chamar($('btLanCopiar'), 'lanCopiar');
+  if (r) toast(`Connection details copied (${r.url}). Paste them into the phone app.`);
+};
+
 // ---------- Android contract (phase 7) ----------
 let contratoCache = null;
 async function carregarContratoAndroid() {
@@ -824,6 +854,7 @@ function render(s) {
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderDedupe(s);
   renderBackup(s.backup);
+  renderLan(s.lan);
   renderCifra(s.cifra);
   renderChave(s.apiKey);
 

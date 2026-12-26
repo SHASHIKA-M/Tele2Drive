@@ -26,8 +26,18 @@ the same drive therefore has to read the index first, and only then talk to mess
 | Layer | What the desktop does today | What an Android client may do |
 | --- | --- | --- |
 | Telegram | GramJS (MTProto), one session per account | TDLib is fine; what must match is the message layout below |
-| Local network | WebDAV on `127.0.0.1` with a per-session bearer token | Consume WebDAV over the LAN only after the desktop is deliberately configured to listen beyond loopback; the loopback default is a security choice, not an oversight |
+| Local network | WebDAV on `127.0.0.1` with a per-session bearer token; **opt-in LAN listener** since 1.1.0 (Options › Android and other devices, default port 8484) | A phone can use this today with any WebDAV client: `Bearer <token>` or `Basic base64(user:token)`, plain HTTP on the local network, off by default and back to loopback when switched off or restarted |
 | Files | 512 KiB upload parts, up to 2 GB per Telegram message | Same |
+
+### 2.1 LAN WebDAV quick start (works today, no app needed)
+
+1. Desktop: Options › **Android and other devices** → *Allow devices on my network to reach the drive* →
+   **Save LAN access**, then **Copy connection details**.
+2. Phone: add a WebDAV account with the copied address (`http://192.168.x.x:8484/`), user `tele2drive`
+   and the copied password. Solid Explorer, Cx File Explorer, FolderSync, rclone and Windows Explorer all
+   work; PROPFIND, GET, HEAD, PUT, DELETE, MKCOL, MOVE and COPY are supported.
+3. The password is the session token: it changes when Tele2Drive restarts, and the listener goes back to
+   `127.0.0.1` when the switch is turned off.
 
 ## 3. The index snapshot
 

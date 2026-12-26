@@ -37,6 +37,8 @@ const nodeEtag = (node) => {
 };
 const etagOpaque = (etag) => String(etag).replace(/^W\//, '');
 
+const LOOPBACK = '127.0.0.1';
+
 class DriveServer {
   /**
    * @param {object} o
@@ -45,7 +47,7 @@ class DriveServer {
    * @param {string} [o.tmpDir] (não usado: o envio é direto, sem arquivo temporário)
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos, host }) {
     this.index = index;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
@@ -54,6 +56,10 @@ class DriveServer {
     this.onActivity = onActivity || (() => {});
     this.server = null;
     this.port = 0;
+    // Loopback by default. A phone on the same network can only reach the drive when the user
+    // explicitly turns the LAN listener on (Options > Android and other devices), and even then the
+    // token is required for every request.
+    this.host = host || LOOPBACK;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
     this.active = new Map(); // id -> {type, name, done, total, req}
     this.archiveReadSessions = new Map(); // bounded per-job byte counts for reads served to archive tools
@@ -105,15 +111,23 @@ class DriveServer {
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
 
-  listen(port = 0) {
+  listen(port = 0, host = this.host) {
     return new Promise((resolve, reject) => {
+      this.host = host || LOOPBACK;
       this.server = http.createServer((req, res) => this._handle(req, res).catch((e) => this._fail(res, e)));
       this.server.requestTimeout = 0;
       this.server.headersTimeout = 60000;
       this.server.keepAliveTimeout = 30000;
       this.server.on('error', reject);
-      this.server.listen(port, '127.0.0.1', () => { this.port = this.server.address().port; resolve(this.port); });
+      this.server.listen(port, this.host, () => { this.port = this.server.address().port; resolve(this.port); });
     });
+  }
+
+  /** Moves the listener between loopback and the LAN without touching the index or the token. */
+  async rebind(port = this.port, host = this.host) {
+    if (this.server) await new Promise((resolve) => this.server.close(() => resolve()));
+    this.server = null;
+    return this.listen(port, host);
   }
 
   close() { return new Promise((r) => (this.server ? this.server.close(() => r()) : r())); }
@@ -429,13 +443,45 @@ class DriveServer {
     return norm(p);
   }
 
+  /** Constant-time compare of two secrets, so a wrong token cannot be discovered byte by byte. */
+  _segredoConfere(valor) {
+    if (!this.token || valor === null || valor === undefined) return false;
+    const a = Buffer.from(String(valor), 'utf8');
+    const b = Buffer.from(String(this.token), 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  /**
+   * Accepts `Bearer <token>` (rclone, our own clients) and `Basic <base64(user:password)>` with the
+   * token as the password — Android WebDAV file managers only speak Basic. The user name is ignored.
+   */
+  _autorizado(req) {
+    if (!this.token) return true;
+    const auth = String(req.headers.authorization || '');
+    const espaco = auth.indexOf(' ');
+    if (espaco < 0) return false;
+    const esquema = auth.slice(0, espaco).toLowerCase();
+    const valor = auth.slice(espaco + 1).trim();
+    if (esquema === 'bearer') return this._segredoConfere(valor);
+    if (esquema === 'basic') {
+      let decodificado;
+      try { decodificado = Buffer.from(valor, 'base64').toString('utf8'); } catch { return false; }
+      const doisPontos = decodificado.indexOf(':');
+      if (doisPontos < 0) return false;
+      return this._segredoConfere(decodificado.slice(doisPontos + 1));
+    }
+    return false;
+  }
+
   async _handle(req, res) {
     const p = this._pathOf(req);
     // Preview URLs are read-only and path-bound: they never unlock writes or other paths.
     const previa = (req.method === 'GET' || req.method === 'HEAD') && this._previewValido(req, p);
     if (this.token && !previa) {
-      const auth = req.headers.authorization || '';
-      if (auth !== `Bearer ${this.token}`) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
+      if (!this._autorizado(req)) {
+        res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Tele2Drive", Bearer' });
+        return res.end();
+      }
     }
     res.setHeader('DAV', '1,2');
     res.setHeader('MS-Author-Via', 'DAV');

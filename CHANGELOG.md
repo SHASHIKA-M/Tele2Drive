@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 (release candidate)
+
+- **Use the drive from a phone or another computer (opt-in LAN WebDAV).** Options › *Android and other devices* can move the local WebDAV server from `127.0.0.1` to the network on a port you choose (default 8484). It is off by default, the address is shown (`http://<your-ip>:8484/`), and *Copy connection details* puts the URL, the user name `tele2drive` and this session's token on the clipboard so they can be typed once into the phone. Turning the switch off (or restarting) puts the server back on loopback; the token is regenerated on every start, and it never reaches the renderer.
+- **Basic authentication.** Android WebDAV clients only speak Basic, so the server now accepts `Basic base64(user:token)` as well as `Bearer <token>`; the password is compared in constant time, the user name is ignored, and a wrong or missing password gets a `401` with `WWW-Authenticate: Basic`. Signed preview links still work for `GET`/`HEAD` only, so a link on a photo can never be used to write.
+- **Honest limits in the UI**: plain HTTP on the local network is not encrypted, ports below 1024 need administrator rights, and the listener reverts to loopback if the port cannot be bound (with a log line and the switch turned off).
+- New IPC channels `lanInfo`, `lanSalvar`, `lanCopiar`, state field `lan`, `src/webdav.js` (`host`, `listen(port, host)`, `rebind`, `_autorizado`, `_segredoConfere`), `test/test-webdav-lan.js` (11 checks) and two wiring checks.
+
 ## 1.0.0 (release candidate)
 
 First release candidate of the upgrade series. It contains everything from 0.16.0–0.20.0 plus the

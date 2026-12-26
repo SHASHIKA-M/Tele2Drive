@@ -77,6 +77,21 @@ request handler accepts `pt` only for `GET`/`HEAD` and only when the signature m
 with the process. The renderer CSP allows `127.0.0.1` for `img-src`, `media-src`, `frame-src` and `connect-src` and
 nothing else beyond `'self'`/`data:`.
 
+## LAN access for other devices
+
+`DriveServer` binds to `127.0.0.1` and stays there unless the user turns on Options › *Android and other
+devices*. That switch stores `config.webdavLan = { ativo, porta }` and calls `server.rebind(port, host)`,
+which closes the listener and reopens it on the same instance (same index, same token) on `0.0.0.0`;
+turning it off rebinds to loopback on an ephemeral port. If the port cannot be bound the setting is
+reverted, the error is surfaced and the server keeps answering on loopback.
+
+Every request is authorised by `_autorizado()`: `Bearer <token>` (rclone, our own clients) or
+`Basic base64(user:token)` for Android file managers, with the password compared through
+`crypto.timingSafeEqual` and a `401` + `WWW-Authenticate: Basic` challenge on failure. Signed preview
+URLs remain `GET`/`HEAD` only. The token itself never leaves the main process: `lanInfo()` reports the
+address and the user name, and *Copy connection details* builds the text in `main.js` and writes it to the
+clipboard.
+
 ## Windows Hello unlock
 
 The app lock owns the state machine: `lockState.locked` flips only through `lockApp()` and back only through

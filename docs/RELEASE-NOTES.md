@@ -1,4 +1,4 @@
-# Tele2Drive 1.0.0 — release candidate
+# Tele2Drive 1.1.0 — release candidate
 
 This is the first release candidate of the upgrade series that started from 0.15.0. It keeps the
 project's identity and architecture: same Electron/CommonJS app, same Telegram accounts and channels,
@@ -16,6 +16,7 @@ same `T:` drive through WinFsp/rclone, same WebDAV server, same config and index
 | Windows Hello unlock | 0.19.0 | Fingerprint/face/Windows-PIN unlock as an extra path next to the app-lock PIN (PIN required to enable it, PIN always works). |
 | Android contract | 0.20.0 | `docs/ANDROID-API.md` + machine-readable `src/contrato-android.js` with an index-snapshot validator, surfaced in the Recovery tab. |
 | Polish | 1.0.0 | Bounded list rendering, preview-dialog busy state/focus return/media release, release gate test, these documents. |
+| LAN access for phones and other PCs | 1.1.0 | Opt-in network listener for the local WebDAV server (default port 8484), Basic + Bearer auth, connection details on the clipboard, loopback restored when switched off or restarted. |
 
 The full capability-by-capability comparison with the reference project is in
 [`FEATURE-COMPARISON.md`](../FEATURE-COMPARISON.md); the module plan and the GPL boundary are in
