@@ -143,6 +143,16 @@ ok('every module the app requires is inside the packaged file list', () => {
   assert.ok(fs.existsSync(path.join(root, 'assets', 'icon.png')));
 });
 
+ok('a Windows CI job runs the full suite and builds the installer', () => {
+  const yml = ler('.github', 'workflows', 'windows-ci.yml');
+  assert.ok(/runs-on: windows-latest/.test(yml), 'the build must run on Windows');
+  assert.ok(/npm ci/.test(yml) && /npm test/.test(yml) && /check-wiring/.test(yml));
+  assert.ok(/electron-builder --win nsis portable/.test(yml), 'the job must build the installer');
+  assert.ok(/actions\/upload-artifact/.test(yml), 'the job must publish the artifacts');
+  assert.ok(/rclone\.exe/.test(yml) && /winfsp\.msi/.test(yml), 'the pinned support binaries must be fetched');
+  assert.ok(/Get-FileHash/.test(yml), 'the artifacts need checksums');
+});
+
 ok('the documentation set a release needs is present', () => {
   for (const arquivo of ['README.md', 'ARCHITECTURE.md', 'CHANGELOG.md', 'FEATURE-COMPARISON.md', 'docs/ULTIMATE-UPGRADE.md', 'docs/ANDROID-API.md', 'docs/ui/README.md']) {
     assert.ok(fs.existsSync(path.join(root, arquivo)), arquivo + ' is missing');

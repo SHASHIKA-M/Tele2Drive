@@ -46,9 +46,11 @@ CSP, the absence of `eval`/shell usage, branding, documentation, and that every 
   `test/test-fase8-release.js` (every `require`, every asset referenced by `index.html`, and the
   `build.files` globs must match), and the actual installer must be produced on Windows.
 
-`npm run dist` builds the Windows installer and portable executable with electron-builder on Windows
-(or in a Windows CI job), because it needs NSIS and the bundled `vendor/rclone.exe` +
-`vendor/winfsp.msi`.
+`npm run dist` builds the Windows installer and portable executable with electron-builder on Windows,
+because it needs NSIS and the pinned `vendor/rclone.exe` + `vendor/winfsp.msi`. The new
+`.github/workflows/windows-ci.yml` does exactly that on `windows-latest`: it runs `npm ci`, the wiring
+check, `node --check`, the full test suite (including the two Windows-only suites), builds the installer
+and portable app, writes `dist/SHA256SUMS.txt` and uploads them as the `tele2drive-windows` artifact.
 
 ## Known limitations
 

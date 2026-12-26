@@ -47,9 +47,17 @@ Expected: exit code 0 for each command, no `AssertionError`, no `FALHOU`, no unh
 
 > The sandbox used for development cannot download the Electron distribution (network policy), so the
 > `electron-builder --dir` pass stops there. That is an environment limit, not a repository defect: the
-> manifest is verified statically by `test/test-fase8-release.js`, and the real artifacts must be built
-> on Windows. Do not merge on the strength of a Linux `--dir` run alone.
+> manifest is verified statically by `test/test-fase8-release.js`, and the real artifacts are built by
+> `.github/workflows/windows-ci.yml` (`Windows tests and build`), which runs `npm ci`, the static wiring
+> check, `node --check`, the full 40-suite `npm test` **on Windows** (where `test-icones` and
+> `test-drive` really run), then builds the NSIS installer and the portable app, writes
+> `dist/SHA256SUMS.txt` and uploads `tele2drive-windows` as a workflow artifact.
+>
+> Trigger it with **Actions → Windows tests and build → Run workflow**, or push to `main` / a `v*` tag.
 
+
+Preferred path (no local Windows needed): run the **Windows tests and build** workflow and download
+the `tele2drive-windows` artifact. On a Windows machine, the equivalent commands are:
 
 ```bash
 npm run dist:personal        # Windows: NSIS installer + portable
