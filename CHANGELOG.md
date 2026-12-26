@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.0 (release candidate)
+
+First release candidate of the upgrade series. It contains everything from 0.16.0–0.20.0 plus the
+polish pass below; nothing was removed and no storage format changed (index files, encrypted files and
+versions written by 0.16.x still open).
+
+- **Bounded lists.** A folder renders at most 300 rows and an archive listing at most 500, each saying
+  how many entries were left out, so a folder with thousands of files cannot freeze the window.
+- **Preview dialog polish.** Opening a preview marks the pane busy and ignores a second request while
+  the first is in flight; closing returns focus to the row that opened it, releases the `<video>`/
+  `<audio>` element and clears the pane, and `Esc` works because the pane is a real `<dialog>`.
+- **Release gate.** `test/test-fase8-release.js` fails the build if the version in `package.json`,
+  `package-lock.json` and `CHANGELOG.md` disagree, if a phase is not marked done in the roadmap, if the
+  Electron hardening (`contextIsolation`, `sandbox`, no `nodeIntegration`, denied window.open and
+  navigation) or the CSP weakens, if a shipped module uses `eval`, `new Function` or a shell, if the
+  branding disappears, or if a suite on disk is not part of `npm test`.
+- **Release documents.** `docs/RELEASE-NOTES.md` (what is in 1.0.0, how to verify it, known
+  limitations) and `docs/RELEASE-CHECKLIST.md` (the exact commands and the merge gate).
+
 ## 0.20.0 beta
 
 - **Android API contract.** `docs/ANDROID-API.md` states what a phone client would have to implement to use the same account, the same channels and the same index as this computer: the index snapshot (`teledisco-indice.json`, pinned, `rev`, nodes, parts), the part layout and 512 KiB / 2 GB limits, the deduplication rule, the AES-256-CTR + HMAC envelope and how the master key is wrapped, the `(sync conflict <hash>)` naming, every `meta` key, and what is explicitly out of scope. No Android client ships — the document is the contract.

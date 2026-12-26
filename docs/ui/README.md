@@ -1,4 +1,4 @@
-# Tele2Drive 0.17.0 — UI screenshots
+# Tele2Drive UI screenshots (0.17.0 set, plus the 0.18.0 surfaces described below)
 
 Rendered from the real `renderer/index.html` + `renderer/app.js` + `renderer/style.css`
 in headless Chromium with a mocked `window.api` (sample data: 1,284 files · 68.4 GB ·

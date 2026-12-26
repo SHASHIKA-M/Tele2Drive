@@ -417,6 +417,10 @@ let pastaAtual = null;       // path shown in the Files card
 let pastaCarregando = false;
 let pastaTentada = false;   // a listing was attempted; render() must not retry on every log tick
 let previaCaminho = null;    // file open in the preview dialog
+let previaCarregando = false;
+let previaFoco = null;       // element that opened the dialog, to give focus back on close
+const MAX_LISTA_ARQUIVOS = 300;   // rows rendered per folder
+const MAX_MEMBROS_ARQUIVO = 500;  // rows rendered per archive listing
 const rotuloPrevia = {
   imagem: 'Image', video: 'Video', audio: 'Audio', pdf: 'PDF', texto: 'Text',
   codigo: 'Source code', markdown: 'Markdown', arquivo: 'File', pasta: 'Folder',
@@ -476,9 +480,18 @@ async function abrirPasta(caminho = '/') {
   if (!entradas.length) { lista.innerHTML = '<p class="vazio">This folder is empty.</p>'; return; }
   const resumo = document.createElement('p');
   resumo.className = 'dica';
-  resumo.textContent = `${Number.isFinite(r.total) ? r.total : entradas.length} item(s) · ${entradas.filter((x) => x.type === 'dir').length} folder(s)`;
+  const total = Number.isFinite(r.total) ? r.total : entradas.length;
+  resumo.textContent = `${total} item(s) · ${entradas.filter((x) => x.type === 'dir').length} folder(s)`;
   lista.appendChild(resumo);
-  for (const entrada of entradas) lista.appendChild(linhaArquivo(entrada));
+  // A folder with thousands of entries must not freeze the window: the list is capped and says so.
+  const limite = Math.min(entradas.length, MAX_LISTA_ARQUIVOS);
+  for (const entrada of entradas.slice(0, limite)) lista.appendChild(linhaArquivo(entrada));
+  if (entradas.length > limite) {
+    const aviso = document.createElement('p');
+    aviso.className = 'dica';
+    aviso.textContent = `Showing the first ${limite} of ${entradas.length}. Use search to narrow it down, or open the folder in Explorer.`;
+    lista.appendChild(aviso);
+  }
 }
 
 function metaPrevia(info) {
@@ -501,13 +514,18 @@ function cartaoSemPrevia(info, motivo) {
 }
 
 async function abrirPrevia(caminho) {
+  if (previaCarregando) return;
+  previaCarregando = true;
   previaCaminho = caminho;
+  previaFoco = document.activeElement;
   const dlg = $('dlgPreview');
   const corpo = $('previewCorpo');
+  corpo.setAttribute('aria-busy', 'true');
   $('dlgPreviewTitulo').textContent = caminho.slice(caminho.lastIndexOf('/') + 1);
   $('previewMeta').textContent = 'Reading the preview…';
   corpo.replaceChildren();
   if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute('open', '');
+  try {
   const info = await chamar(null, 'previewInfo', caminho);
   if (!info) { corpo.appendChild(cartaoSemPrevia({ previa: 'arquivo', size: 0 }, 'The file could not be read from the index.')); return; }
   $('previewMeta').textContent = metaPrevia(info);
@@ -553,14 +571,27 @@ async function abrirPrevia(caminho) {
     return;
   }
   corpo.appendChild(cartaoSemPrevia(info, tipo === 'pasta' ? 'Folders are opened in the Files list, not previewed.' : ''));
+  } finally {
+    previaCarregando = false;
+    corpo.setAttribute('aria-busy', 'false');
+  }
 }
 
-$('btPreviewFechar').onclick = () => {
+function fecharPrevia() {
   const d = $('dlgPreview');
-  if (typeof d.close === 'function') d.close(); else d.removeAttribute('open');
-  $('previewCorpo').replaceChildren();
   const v = $('previewCorpo').querySelector('video, audio'); if (v) v.pause();
-};
+  if (typeof d.close === 'function') { if (d.open) d.close(); } else d.removeAttribute('open');
+  $('previewCorpo').replaceChildren();
+  previaCaminho = null;
+  previaCarregando = false;
+  if (previaFoco && typeof previaFoco.focus === 'function') previaFoco.focus();
+  previaFoco = null;
+}
+$('btPreviewFechar').onclick = fecharPrevia;
+$('dlgPreview').addEventListener('close', () => {
+  const v = $('previewCorpo').querySelector('video, audio'); if (v) v.pause();
+  $('previewCorpo').replaceChildren();
+});
 $('btPreviewAbrir').onclick = async () => {
   if (!previaCaminho) return;
   const x = await chamar($('btPreviewAbrir'), 'openDriveFile', previaCaminho);
@@ -589,7 +620,8 @@ async function abrirMembros(arquivo) {
     const th = document.createElement('th'); th.textContent = titulo; cab.appendChild(th);
   }
   tabela.appendChild(cab);
-  for (const m of r.members) {
+  const membros = r.members.slice(0, MAX_MEMBROS_ARQUIVO);
+  for (const m of membros) {
     const tr = document.createElement('tr');
     const nome = document.createElement('td'); nome.textContent = m.path;
     const tam = document.createElement('td'); tam.textContent = m.folder ? 'folder' : fmt(m.size || 0);
@@ -597,10 +629,10 @@ async function abrirMembros(arquivo) {
     tr.append(nome, tam, pack); tabela.appendChild(tr);
   }
   corpo.appendChild(tabela);
-  if (r.memberCount > r.members.length) {
+  if (r.memberCount > membros.length) {
     const aviso = document.createElement('p');
     aviso.className = 'dica';
-    aviso.textContent = `Showing the first ${r.members.length} of ${r.memberCount} members. Extract the archive to see them all.`;
+    aviso.textContent = `Showing the first ${membros.length} of ${r.memberCount} members. Extract the archive to see them all.`;
     corpo.appendChild(aviso);
   }
   if (r.missingVolumes && r.missingVolumes.length) {

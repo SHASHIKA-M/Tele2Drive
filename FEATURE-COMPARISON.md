@@ -1,10 +1,12 @@
 # Feature comparison: Tele2Drive ↔ TeleDrive (`senapati484/teledrive`)
 
-Working document so the features worth taking can be **selected** before any of them is built.
-Nothing here is implemented except the three items marked **Done in 0.16.0**.
+Living document: what the reference project does, what Tele2Drive does, and what was deliberately
+taken, matched or skipped. The rows marked **done (C8/C9/C12)** and the 0.17.0–1.0.0 phases in
+[`docs/ULTIMATE-UPGRADE.md`](docs/ULTIMATE-UPGRADE.md) are implemented; the remaining `candidate (C…)`
+rows are future work.
 
 - Reference: <https://github.com/senapati484/teledrive> — Tauri v2 + React 19, in-app file browser, v0.1.7
-- Ours: Tele2Drive — Electron + vanilla JS, **Windows drive letter** (WinFsp + rclone + local WebDAV), v0.16.0
+- Ours: Tele2Drive — Electron + vanilla JS, **Windows drive letter** (WinFsp + rclone + local WebDAV), v1.0.0 (release candidate)
 
 ## 1. Why not everything maps 1:1
 
