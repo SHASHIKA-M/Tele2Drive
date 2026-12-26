@@ -52,7 +52,8 @@ CSP, the absence of `eval`/shell usage, branding, documentation, and that every 
 because it needs NSIS and the pinned `vendor/rclone.exe` + `vendor/winfsp.msi`. The new
 `.github/workflows/windows-ci.yml` does exactly that on `windows-latest`: it runs `npm ci`, the wiring
 check, `node --check`, the full test suite (including the two Windows-only suites), builds the installer
-and portable app, writes `dist/SHA256SUMS.txt` and uploads them as the `tele2drive-windows` artifact.
+and portable app, writes `dist/SHA256SUMS.txt`, uploads them as the `tele2drive-windows` artifact and —
+for a `v*` tag — attaches the same three files to the GitHub release.
 
 ## Known limitations
 

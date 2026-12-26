@@ -61,7 +61,10 @@ Expected: exit code 0 for each command, no `AssertionError`, no `FALHOU`, no unh
 
 
 Preferred path (no local Windows needed): run the **Windows tests and build** workflow and download
-the `tele2drive-windows` artifact. On a Windows machine, the equivalent commands are:
+the `tele2drive-windows` artifact. On a `v*` tag the same workflow also runs the **attach-release** job,
+which uploads the installer, the portable app and `SHA256SUMS.txt` to that GitHub release — so the order
+is: create the release (pre-release while it is a candidate), then push the tag, and the assets arrive by
+themselves. On a Windows machine, the equivalent commands are:
 
 ```bash
 npm run dist:personal        # Windows: NSIS installer + portable
