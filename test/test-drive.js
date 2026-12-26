@@ -15,9 +15,16 @@ const { Mounter, freeLetters } = require('../src/mount');
 // Platform prerequisites: Windows, the pinned rclone build in vendor/ and an installed WinFsp.
 // See docs/RELEASE-CHECKLIST.md §5 for how CI obtains them; without them the suite skips.
 const RCLONE_EXE = path.join(__dirname, '..', 'vendor', 'rclone.exe');
-const WINFSP = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'winfsp-x64.dll');
-if (process.platform !== 'win32' || !fs.existsSync(RCLONE_EXE) || !fs.existsSync(WINFSP)) {
-  console.log(`SKIP: needs Windows with ${RCLONE_EXE} and WinFsp installed (${WINFSP})`);
+// WinFsp ships the launcher DLL in System32 only with its "Developer" feature; the default install keeps
+// it under Program Files. Either one means the driver is there, so both are accepted.
+const WINFSP_CANDIDATES = [
+  path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'winfsp-x64.dll'),
+  path.join(process.env.ProgramFiles || 'C:\\Program Files', 'WinFsp', 'bin', 'winfsp-x64.dll'),
+  path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'WinFsp', 'bin', 'winfsp-x64.dll'),
+];
+const WINFSP = WINFSP_CANDIDATES.find((p) => fs.existsSync(p)) || null;
+if (process.platform !== 'win32' || !fs.existsSync(RCLONE_EXE) || !WINFSP) {
+  console.log(`SKIP: needs Windows with ${RCLONE_EXE} and WinFsp installed (looked for ${WINFSP_CANDIDATES.join(', ')})`);
   process.exit(0);
 }
 
