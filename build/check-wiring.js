@@ -128,6 +128,14 @@ const checks = {
     && fs.existsSync(path.join(root, 'src', 'contrato-android.js')) && fs.existsSync(path.join(root, 'docs', 'ANDROID-API.md'))
     && htmlIds.has('btAndSalvar') && htmlIds.has('btAndValidar') && htmlIds.has('andResumo')
     && js.includes("chamar(null, 'androidContract')"),
+  'LAN access for Android wired': ['lanInfo', 'lanSalvar', 'lanCopiar']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && stub.includes(`'${k}'`) && preload.includes(`${k}: call('${k}')`))
+    && engine.includes('salvarLan({ ativo, porta } = {})') && engine.includes('lanInfo()')
+    && htmlIds.has('lanAtivo') && htmlIds.has('btLanSalvar') && htmlIds.has('btLanCopiar')
+    && js.includes("chamar($('btLanSalvar'), 'lanSalvar'"),
+  'LAN listener is opt-in and password protected': /this\.host = host \|\| LOOPBACK/.test(server)
+    && /_segredoConfere\(valor\)/.test(server) && /esquema === 'basic'/.test(server) && /timingSafeEqual/.test(server)
+    && /lan\.ativo \? lan\.porta : 0/.test(engine) && !/state\(\)[\s\S]{0,3000}palavraPasse/.test(engine),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

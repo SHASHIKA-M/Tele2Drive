@@ -3,6 +3,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const os = require('os');
 const { IndexStore, keyOf, norm } = require('./index-store');
 const recycleBin = require('./recycle-bin');
 const { TelegramStorage, validarChave } = require('./telegram');
@@ -28,6 +29,7 @@ const { Vigia } = require('./vigia');
 const { Checkpoints } = require('./checkpoints');
 const { enviarArquivoLocal } = require('./envio-local');
 const syncRemoto = require('./sync-remoto');
+const PORTA_LAN = 8484;   // fixed default so a phone can keep the same address between sessions
 const previaConteudo = require('./previas-conteudo');
 
 function normalizaTelefone(p) {
@@ -243,6 +245,7 @@ class Engine {
       resourceProfile: this._resourceProfile(),
       dedupe: { ativo: this._dedupeAtivo(), ...dedupe.resumo(this.index) },
       backup: this.backupInfo(),
+      lan: this.lanInfo(),
       versoes: { max: this._versoesMax(), ...versoes.resumo(this.index) },
       cifra: this._cifraInfo(),
       freeLetters: this._letters || [],
@@ -904,7 +907,14 @@ class Engine {
       ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, dedupeHit: (info) => { if (!this._dedupeAtivo()) return null; const hit = dedupe.procurarDuplicado(this.index, info); if (!hit) return null; const partes = dedupe.partesCompartilhadas(hit); return partes ? { path: hit.path, parts: partes } : null; }, guardarVersao: (node) => { const max = this._versoesMax(); if (max <= 0) return null; return versoes.guardar(this.index, node.path, node, { max }); }, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), toTrash: (p) => { const top = this.pastas.topo(p); const e = this.pastas.entrada(top); const preserve = !!(e && !e.off && norm(p) === norm(top)); return !!recycleBin.capture(this.index, p, { preserve }); }, uploadStarted: (info) => this.operationJournal.beginUpload(info), transferencia: (info) => { this.operationJournal.finish(info.id, !!info.success, { cancelled: !!info.cancelled }); this.onTransfer(info); }, aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
 
     });
-    await this.server.listen(0);
+    const lan = this._lanConfig();
+    await this.server.listen(lan.ativo ? lan.porta : 0, lan.ativo ? '0.0.0.0' : '127.0.0.1')
+      .catch(async (e) => {
+        this.log(`LAN listener on port ${lan.porta} failed (${e.message}); staying on loopback.`);
+        this.config.webdavLan = { ativo: false, porta: lan.porta };
+        this.saveConfig(this.config);
+        await this.server.listen(0, '127.0.0.1');
+      });
     await this.purgeTrash().catch((e) => this.log('Recycle Bin cleanup failed:', e.message));
     this.log('Local server ready on port', this.server.port);
   }
@@ -1389,6 +1399,81 @@ class Engine {
       memberCount: detalhes.members.length, unpackedBytes: detalhes.unpackedBytes, encrypted: detalhes.encrypted,
       missingVolumes: grupo.missingVolumes || [],
     };
+  }
+
+  // ---------- LAN access for Android and other devices (phase 9) ----------
+  /**
+   * Reads the opt-in LAN setting. Off unless the user turned it on: the local server otherwise answers
+   * on loopback only, which is the whole point of it being local.
+   */
+  _lanConfig() {
+    const raw = this.config.webdavLan && typeof this.config.webdavLan === 'object' ? this.config.webdavLan : {};
+    const porta = Number(raw.porta);
+    return { ativo: raw.ativo === true, porta: Number.isInteger(porta) && porta >= 1024 && porta <= 65535 ? porta : PORTA_LAN };
+  }
+
+  /** First private IPv4 address of this machine, or null (no network / only loopback). */
+  _ipLan() {
+    const redes = os.networkInterfaces();
+    for (const nome of Object.keys(redes)) {
+      for (const endereco of redes[nome] || []) {
+        if (endereco.family !== 'IPv4' || endereco.internal) continue;
+        if (/^169\.254\./.test(endereco.address)) continue;   // link-local, no DHCP
+        return endereco.address;
+      }
+    }
+    return null;
+  }
+
+  /** What the window is allowed to know: the address, never the token. */
+  lanInfo() {
+    const l = this._lanConfig();
+    const host = this.server ? this.server.host : '127.0.0.1';
+    const porta = this.server && host !== '127.0.0.1' ? this.server.port : l.porta;
+    const ip = this._ipLan();
+    return {
+      ativo: l.ativo, ligado: !!(this.server && host !== '127.0.0.1'), porta, host, ip,
+      url: ip ? `http://${ip}:${porta}/` : null, utilizador: 'tele2drive',
+      ligadoATelegram: !!this.tg, temToken: !!this.token,
+    };
+  }
+
+  /** Turns the LAN listener on or off (and moves it to another port) without touching the index. */
+  async salvarLan({ ativo, porta } = {}) {
+    if (!this.tg) throw new Error('Sign in to Telegram first.');
+    const alvo = {
+      ativo: ativo === true,
+      porta: Number.isInteger(Number(porta)) && Number(porta) >= 1024 && Number(porta) <= 65535 ? Number(porta) : this._lanConfig().porta,
+    };
+    const anterior = this._lanConfig();
+    this.config.webdavLan = alvo;
+    try {
+      if (this.server) {
+        const host = alvo.ativo ? '0.0.0.0' : '127.0.0.1';
+        const port = alvo.ativo ? alvo.porta : 0;
+        await this.server.rebind(port, host);
+        this.log(alvo.ativo ? `Android/LAN access on: port ${this.server.port} (token required).` : 'Android/LAN access off: the local server is back on loopback only.');
+      }
+      this.saveConfig(this.config);
+    } catch (e) {
+      this.config.webdavLan = anterior;
+      this.saveConfig(this.config);
+      if (this.server) await this.server.rebind(0, '127.0.0.1').catch(() => {});
+      throw new Error(`The LAN listener could not start on port ${alvo.porta}: ${e.message}. Choose another port or turn it off.`);
+    }
+    this._emit();
+    return this.lanInfo();
+  }
+
+  /**
+   * The credentials a phone has to type once. They stay in the main process: the caller copies them to
+   * the clipboard or shows them, the renderer never receives the token.
+   */
+  credenciaisLan() {
+    if (!this.token) throw new Error('Sign in to Telegram first.');
+    const info = this.lanInfo();
+    if (!info.ip) throw new Error('This computer has no network address right now.');
+    return { url: info.url, utilizador: info.utilizador, palavraPasse: this.token };
   }
 
   driveFilePath(p) {

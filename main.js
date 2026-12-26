@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, safeStorage, nativeImage, dialog, Notification, powerMonitor, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -912,6 +912,20 @@ ipcMain.handle('proxyTestar', wrap((settings) => engine.testarConexao(settings))
 ipcMain.handle('proxyLink', wrap((link) => proxyModule.settingsFromLink(link)));
 
 // ---------- App lock ----------
+// ---------- Android / LAN access (docs/ANDROID-API.md) ----------
+ipcMain.handle('lanInfo', wrap(() => engine.lanInfo()));
+ipcMain.handle('lanSalvar', wrap((o) => engine.salvarLan(o || {})));
+ipcMain.handle('lanCopiar', wrap(async () => {
+  const c = engine.credenciaisLan();
+  clipboard.writeText([
+    'Tele2Drive — WebDAV over LAN',
+    `Address: ${c.url}`,
+    `User: ${c.utilizador}`,
+    `Password: ${c.palavraPasse}`,
+    'This password changes every time Tele2Drive starts. Turn the LAN listener off in Options when you are done.',
+  ].join('\n'));
+  return { url: c.url, utilizador: c.utilizador, copiado: true };
+}));
 ipcMain.handle('lockStatus', wrap(() => lockPublic()));
 ipcMain.handle('lockSet', wrap((o) => {
   const opcoes = o || {};

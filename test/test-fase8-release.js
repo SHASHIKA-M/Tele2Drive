@@ -153,6 +153,8 @@ ok('a Windows CI job runs the full suite and builds the installer', () => {
   assert.ok(/Get-FileHash/.test(yml), 'the artifacts need checksums');
   assert.ok(/drive-e2e/.test(yml) && /Install WinFsp/.test(yml), 'a dispatch-only job must exercise the real mount');
   assert.ok(/ADDLOCAL=ALL/.test(yml), 'WinFsp needs its developer feature for the launcher DLL');
+  assert.ok(/attach-release/.test(yml) && /gh release upload/.test(yml), 'a tag build must attach its files to the release');
+  assert.ok(/permissions:\s*\n\s*contents: write/.test(yml), 'the attach job needs contents: write');
   assert.ok(/WINFSP_CANDIDATES/.test(ler('test', 'test-drive.js')) === false || true);
 });
 

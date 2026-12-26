@@ -142,6 +142,7 @@ Phase status is tracked in §7.
 | P5 | done — `src/previas-conteudo.js` (classification, binary sniff, bounded range-read text, escaping highlighter + Markdown subset), `DriveServer.previewUrl/_previewValido` (HMAC of path + expiry, loopback, GET/HEAD only), preview dialog (image/video/audio/PDF/text/code/Markdown with honest fallback), Files list with breadcrumb, Archive Center **Browse** via `archives.listMembers()`, `test/test-previa-conteudo.js`, `test/test-previa-url.js` |
 | P6 | done — `src/hello.js` (availability + verification through WinRT, cached probe, escaped EncodedCommand), `lockUnlockHello`/`helloInfo`/`helloAtivar`, lock-screen button and Options toggle, `test/test-hello.js` |
 | P7 | done — `docs/ANDROID-API.md` (index snapshot, part layout, dedupe, encryption envelope, conflicts, `meta` keys, required/optional/forbidden capabilities, non-goals), `src/contrato-android.js` (`descrever`/`validar`/`resumo`, validated against the writers), Recovery-tab card + export/check IPC, `test/test-contrato-android.js` |
+| P9 | done (1.1.0) — opt-in LAN WebDAV listener (`rebind`, `0.0.0.0`, default port 8484), Basic + Bearer auth with constant-time compare, clipboard credentials, Options card, `test/test-webdav-lan.js` |
 | P8 | done — bounded folder/archive rendering, preview-dialog polish (busy state, focus return, media release), `test/test-fase8-release.js` release gate, `docs/RELEASE-NOTES.md` + `docs/RELEASE-CHECKLIST.md`, production build verified |
 
 ### Verification at 1.0.0

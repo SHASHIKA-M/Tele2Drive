@@ -129,7 +129,35 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          "Tag build: attach these artifacts to the GitHub release with the existing 'Build and attach public Windows release' workflow if a public build is needed." | Add-Content $env:GITHUB_STEP_SUMMARY
+          "Tag build: the attach-release job uploads these files to the GitHub release ${{ github.ref_name }}." | Add-Content $env:GITHUB_STEP_SUMMARY
+
+  attach-release:
+    name: Attach the Windows build to the release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tele2drive-windows
+          path: dist
+
+      - name: Upload installer, portable app and checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          Get-ChildItem dist | Select-Object Name, Length | Format-Table | Out-String | Write-Output
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) { throw "Release $env:TAG does not exist; create it before tagging, or push the tag from a release." }
+          $arquivos = @(Get-ChildItem dist -Include *-setup.exe, *-portable.exe, SHA256SUMS.txt -File -Recurse | ForEach-Object { $_.FullName })
+          if ($arquivos.Count -lt 3) { throw 'Expected installer, portable app and SHA256SUMS.txt.' }
+          gh release upload $env:TAG @arquivos --repo $env:GITHUB_REPOSITORY --clobber
+          "$($arquivos.Count) asset(s) attached to $env:TAG" | Add-Content $env:GITHUB_STEP_SUMMARY
 
   drive-e2e:
     name: Real drive mount (rclone + WinFsp)
