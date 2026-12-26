@@ -465,6 +465,18 @@
   <section id="telaRegistro" class="tela oculto">
     <h1>Diagnostics &amp; recovery</h1>
     <div class="cartao">
+      <h2>Android API contract</h2>
+      <p class="dica">No Android client ships yet. This is the format contract one would implement so a phone can use the same account, channels and index as this computer: the index snapshot, part layout, encryption envelope, deduplication rule and conflict names. It is validated against the code that writes them, not written by hand.</p>
+      <p class="dica" id="andResumo">Reading the contract…</p>
+      <div class="acoes">
+        <button class="sec" id="btAndSalvar">Save contract JSON...</button>
+        <button class="sec" id="btAndValidar">Check an index snapshot...</button>
+      </div>
+      <p class="dica" id="andResultado"></p>
+      <details><summary>Contract summary</summary><pre id="andDetalhe" class="diagnostics"></pre></details>
+    </div>
+
+    <div class="cartao">
       <h2>System health</h2>
       <p class="dica">The diagnostics export excludes Telegram credentials, session data, and log contents.</p>
       <pre id="diagnostics" class="diagnostics"></pre>

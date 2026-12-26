@@ -123,6 +123,11 @@ const checks = {
     && fs.readFileSync(path.join(root, 'src', 'hello.js'), 'utf8').includes("'-EncodedCommand'")
     && fs.readFileSync(path.join(root, 'src', 'hello.js'), 'utf8').includes('windowsHide: true')
     && /hello: raw\.hello === true/.test(fs.readFileSync(path.join(root, 'src', 'app-lock.js'), 'utf8')),
+  'Android contract wired': ['androidContract', 'salvarContratoAndroid', 'validarIndice']
+    .every((k) => main.includes(`ipcMain.handle('${k}'`) && stub.includes(`'${k}'`) && preload.includes(`${k}: call('${k}')`))
+    && fs.existsSync(path.join(root, 'src', 'contrato-android.js')) && fs.existsSync(path.join(root, 'docs', 'ANDROID-API.md'))
+    && htmlIds.has('btAndSalvar') && htmlIds.has('btAndValidar') && htmlIds.has('andResumo')
+    && js.includes("chamar(null, 'androidContract')"),
   'stub-preload knows update fns': ['verificarAtualizacao', 'ignorarAtualizacao', 'abrirAtualizacao']
     .every((k) => stub.includes(k)),
   // the update banner may only ever open this project's own release page

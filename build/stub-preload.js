@@ -13,6 +13,7 @@ const canais = [
   'proxyInfo', 'proxySalvar', 'proxyTestar', 'proxyLink',
   'lockStatus', 'lockSet', 'lockOptions', 'lockDisable', 'lockNow', 'lockUnlock',
   'lockUnlockHello', 'helloInfo', 'helloAtivar',
+  'androidContract', 'salvarContratoAndroid', 'validarIndice',
   'versions', 'restoreVersion', 'deleteVersion',
   'backupInfo', 'backupSave', 'backupNow', 'chooseBackupFolder', 'resolveConflict', 'exportRecoveryKit',
   'listFolder', 'previewInfo', 'previewText', 'archiveMembers',

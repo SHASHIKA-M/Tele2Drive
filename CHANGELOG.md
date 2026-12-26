@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.0 beta
+
+- **Android API contract.** `docs/ANDROID-API.md` states what a phone client would have to implement to use the same account, the same channels and the same index as this computer: the index snapshot (`teledisco-indice.json`, pinned, `rev`, nodes, parts), the part layout and 512 KiB / 2 GB limits, the deduplication rule, the AES-256-CTR + HMAC envelope and how the master key is wrapped, the `(sync conflict <hash>)` naming, every `meta` key, and what is explicitly out of scope. No Android client ships — the document is the contract.
+- **The contract is code, not prose.** `src/contrato-android.js` describes the same thing as JSON, validates any index snapshot against the rules it enforces (`validar`), and `test/test-contrato-android.js` fails when the document, the module, `IndexStore.toJSON`, `sync.js`, `telegram.js`, `dedupe.js` or `cifra.js` disagree. New IPC channels `androidContract`, `salvarContratoAndroid` and `validarIndice`, and a **Android API contract** card in the Recovery tab that shows the summary, exports `tele2drive-android-contract.json` and checks a snapshot file.
+- The validator reports legacy encrypted parts without a MAC as *unauthenticated* rather than verified, so an exported index is judged the same way the app judges it.
+
 ## 0.19.0 beta
 
 - **Windows Hello unlock.** With the app lock on, Options › App lock can turn on fingerprint, face or Windows PIN unlock; the lock screen then offers **Unlock with Windows Hello** next to the Tele2Drive PIN. Hello is an extra way in, never the only one: the PIN record stays, is still verified in constant time, and still works when Hello is missing, not set up, disabled by policy, busy or out of retries. Turning Hello on requires the current PIN, and the window never learns anything about the biometric data — only the OS verdict ("Verified", "Canceled", …).

@@ -141,7 +141,8 @@ Phase status is tracked in §7.
 | P4 | done — `src/backup.js` (manifest + plan + restore preview), `src/vigia.js` (coalesced watcher), `src/checkpoints.js` + `src/envio-local.js` (resumable, hash-first local uploads that dedupe before sending), `src/sync-remoto.js` (auto pull decision + conflict actions), Options/Sync UI, `test/test-backup-sync.js`, `test/test-envio-local.js` |
 | P5 | done — `src/previas-conteudo.js` (classification, binary sniff, bounded range-read text, escaping highlighter + Markdown subset), `DriveServer.previewUrl/_previewValido` (HMAC of path + expiry, loopback, GET/HEAD only), preview dialog (image/video/audio/PDF/text/code/Markdown with honest fallback), Files list with breadcrumb, Archive Center **Browse** via `archives.listMembers()`, `test/test-previa-conteudo.js`, `test/test-previa-url.js` |
 | P6 | done — `src/hello.js` (availability + verification through WinRT, cached probe, escaped EncodedCommand), `lockUnlockHello`/`helloInfo`/`helloAtivar`, lock-screen button and Options toggle, `test/test-hello.js` |
-| P7…P8 | next: Android contract (`docs/ANDROID-API.md`), perf/polish/release candidate |
+| P7 | done — `docs/ANDROID-API.md` (index snapshot, part layout, dedupe, encryption envelope, conflicts, `meta` keys, required/optional/forbidden capabilities, non-goals), `src/contrato-android.js` (`descrever`/`validar`/`resumo`, validated against the writers), Recovery-tab card + export/check IPC, `test/test-contrato-android.js` |
+| P8 | next: performance/polish pass and the release candidate |
 
 In-app file browser (item 1/2 of §2) was started in P3 (search/History surface plus Options) and completed in P5:
 the Drive tab lists folders with a breadcrumb and opens files in the preview dialog, both fed by `listFolder()`.

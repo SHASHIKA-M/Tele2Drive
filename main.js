@@ -11,6 +11,7 @@ const { isUnconnectedAccountProfile } = require('./src/account-profile');
 const atualizacao = require('./src/atualizacao');
 const appLock = require('./src/app-lock');
 const helloMod = require('./src/hello');
+const androidContrato = require('./src/contrato-android');
 const proxyModule = require('./src/proxy');
 
 // The public build ships without an app key, so it keeps its own data folder: it can sit next
@@ -943,6 +944,25 @@ ipcMain.handle('lockNow', wrap(async () => {
   if (!activeLock().enabled) throw new Error('Turn on the app lock first.');
   await lockApp('manual');
   return lockPublic();
+}));
+// ---------- Android contract (docs/ANDROID-API.md) ----------
+ipcMain.handle('androidContract', wrap(() => ({ resumo: androidContrato.resumo(), contrato: androidContrato.descrever() })));
+ipcMain.handle('salvarContratoAndroid', wrap(async () => {
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Save the Android API contract', defaultPath: 'tele2drive-android-contract.json',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (r.canceled || !r.filePath) return null;
+  await fs.promises.writeFile(r.filePath, JSON.stringify(androidContrato.descrever(), null, 2), 'utf8');
+  return r.filePath;
+}));
+ipcMain.handle('validarIndice', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Check an index snapshot', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const bruto = await fs.promises.readFile(r.filePaths[0], 'utf8');
+  let dados;
+  try { dados = JSON.parse(bruto); } catch { throw new Error('That file is not valid JSON.'); }
+  return { arquivo: r.filePaths[0], ...androidContrato.validar(dados) };
 }));
 ipcMain.handle('lockUnlock', wrap((pin) => unlockApp(pin)));
 ipcMain.handle('lockUnlockHello', wrap(() => unlockAppHello()));

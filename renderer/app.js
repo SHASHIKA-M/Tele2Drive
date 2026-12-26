@@ -611,6 +611,36 @@ async function abrirMembros(arquivo) {
   }
 }
 
+// ---------- Android contract (phase 7) ----------
+let contratoCache = null;
+async function carregarContratoAndroid() {
+  const alvo = $('andResumo');
+  if (!alvo) return;
+  if (!contratoCache) contratoCache = await chamar(null, 'androidContract');
+  const r = contratoCache;
+  if (!r) { alvo.textContent = 'The contract could not be read.'; return; }
+  const s = r.resumo;
+  alvo.textContent = `Contract v${s.contrato} · index v${s.versaoIndice} (${s.arquivoIndice}) · ${s.cifra} · parts up to ${(s.pedacoMaximoBytes / 1024).toFixed(0)} KiB · dedupe from ${(s.dedupeMinimoBytes / 1048576).toFixed(0)} MiB. ${s.nota}`;
+  $('andDetalhe').textContent = JSON.stringify(r.contrato, null, 2);
+}
+$('btAndSalvar').onclick = async () => {
+  const caminho = await chamar($('btAndSalvar'), 'salvarContratoAndroid');
+  if (caminho) toast(`Contract saved to ${caminho}`);
+};
+$('btAndValidar').onclick = async () => {
+  const r = await chamar($('btAndValidar'), 'validarIndice');
+  if (!r) return;
+  const alvo = $('andResultado');
+  if (r.ok) {
+    alvo.textContent = `${r.arquivo} matches contract v${(contratoCache && contratoCache.resumo.contrato) || 1}.`;
+    toast('The snapshot follows the contract.');
+  } else {
+    const amostra = r.problemas.slice(0, 5).map((p) => `${p.caminho || '(root)'}: ${p.motivo}`).join(' · ');
+    alvo.textContent = `${r.problemas.length} problem(s): ${amostra}`;
+    toast('The snapshot does not follow the contract.', true);
+  }
+};
+
 function renderTrash(items = []) {
   const el = $('recycleList'); if (!el) return;
   const sig = JSON.stringify(items);
@@ -850,6 +880,7 @@ document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', asy
     if (data) { archiveExtractor = data.extractor; if (estado) render(estado); }
   }
   if (telaAtual === 'unidade' && estado && (estado.status === 'conectado' || estado.status === 'montado')) abrirPasta(pastaAtual || '/');
+  if (telaAtual === 'registro') carregarContratoAndroid();
   if (estado) render(estado);
 }));
 
