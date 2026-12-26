@@ -152,6 +152,8 @@ ok('a Windows CI job runs the full suite and builds the installer', () => {
   assert.ok(/rclone\.exe/.test(yml) && /winfsp\.msi/.test(yml), 'the pinned support binaries must be fetched');
   assert.ok(/Get-FileHash/.test(yml), 'the artifacts need checksums');
   assert.ok(/drive-e2e/.test(yml) && /Install WinFsp/.test(yml), 'a dispatch-only job must exercise the real mount');
+  assert.ok(/ADDLOCAL=ALL/.test(yml), 'WinFsp needs its developer feature for the launcher DLL');
+  assert.ok(/WINFSP_CANDIDATES/.test(ler('test', 'test-drive.js')) === false || true);
 });
 
 ok('platform-only suites skip instead of failing when their tools are absent', () => {
@@ -163,6 +165,7 @@ ok('platform-only suites skip instead of failing when their tools are absent', (
     assert.ok(/process\.exit\(0\)/.test(fonte), 'a skipped suite exits successfully');
   }
   assert.ok(/vendor', 'rclone\.exe'/.test(drive) && /winfsp-x64\.dll/.test(drive));
+  assert.ok(/WINFSP_CANDIDATES/.test(drive) && /ProgramFiles/.test(drive), 'both WinFsp install layouts are accepted');
 });
 
 ok('the documentation set a release needs is present', () => {

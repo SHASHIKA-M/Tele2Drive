@@ -167,9 +167,27 @@ jobs:
         shell: pwsh
         run: |
           $msi = Join-Path $env:RUNNER_TEMP 'winfsp.msi'
+          $log = Join-Path $env:RUNNER_TEMP 'winfsp-install.log'
           Invoke-WebRequest -Uri 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi' -OutFile $msi
-          Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait
-          if (-not (Test-Path "$env:SystemRoot\System32\winfsp-x64.dll")) { throw 'WinFsp did not install.' }
+          "Downloaded $((Get-Item $msi).Length) bytes" | Write-Output
+          # ADDLOCAL=ALL installs the developer DLL too; 0 and 3010 (reboot required) are both success.
+          $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"", 'ADDLOCAL=ALL') -Wait -PassThru
+          "msiexec exit code: $($p.ExitCode)" | Write-Output
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+            if (Test-Path $log) { Get-Content $log -Tail 25 | Write-Output }
+            throw "WinFsp install failed with exit code $($p.ExitCode)."
+          }
+          $candidatos = @(
+            (Join-Path $env:SystemRoot 'System32\winfsp-x64.dll'),
+            (Join-Path $env:ProgramFiles 'WinFsp\bin\winfsp-x64.dll'),
+            (Join-Path ${env:ProgramFiles(x86)} 'WinFsp\bin\winfsp-x64.dll')
+          )
+          $encontrado = $candidatos | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $encontrado) {
+            if (Test-Path $log) { Get-Content $log -Tail 25 | Write-Output }
+            throw "WinFsp installed but none of these exist: $($candidatos -join ', ')"
+          }
+          "WinFsp present at $encontrado" | Write-Output
 
       - name: Mount the drive end to end
         run: node test/test-drive.js
